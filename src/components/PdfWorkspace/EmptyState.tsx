@@ -1,5 +1,6 @@
-import { CornerDownLeft, Download, FileUp, Loader2, LockKeyhole, PenLine, Undo2 } from 'lucide-react';
+import { CornerDownLeft, Download, FileUp, Loader2, LockKeyhole, MonitorDown, PenLine, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DESKTOP_DOWNLOAD_FILE, DESKTOP_DOWNLOAD_URL } from '@/lib/download';
 import { cn } from '@/lib/utils';
 
 interface EmptyStateProps {
@@ -32,7 +33,7 @@ export default function EmptyState({ loading, dragging, onPick }: EmptyStateProp
           导入后像在 Word 里一样直接点进段落定位光标、拖选文字，改字、添字、加粗、改字号字色，其余版式原样保留。
         </p>
 
-        <div className="mt-7">
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5">
           <Button
             size="lg"
             onClick={onPick}
@@ -46,6 +47,24 @@ export default function EmptyState({ loading, dragging, onPick }: EmptyStateProp
             )}
             {loading ? '正在准备校样…' : '选择 PDF 文件'}
           </Button>
+          {DESKTOP_DOWNLOAD_URL && (
+            <Button
+              asChild
+              variant="outline"
+              size="lg"
+              className="h-11 rounded-xl border-slate-200/85 bg-white/70 px-5 text-[13px] font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:bg-white hover:shadow-sm"
+            >
+              <a
+                href={DESKTOP_DOWNLOAD_URL}
+                download={DESKTOP_DOWNLOAD_FILE}
+                title={`下载 Windows 桌面版（${DESKTOP_DOWNLOAD_FILE}）`}
+              >
+                <MonitorDown className="size-4 text-primary" />
+                下载 Windows 桌面版
+                <span className="text-[11px] font-normal text-muted-foreground">.exe</span>
+              </a>
+            </Button>
+          )}
         </div>
         <div className="mt-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground/85">
           <span className="size-1 rounded-full bg-slate-300" />

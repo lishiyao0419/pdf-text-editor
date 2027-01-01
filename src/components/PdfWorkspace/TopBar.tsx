@@ -1,5 +1,6 @@
-import { Download, FileText, Loader2, Plus, Redo2, RefreshCw, RotateCcw, Undo2 } from 'lucide-react';
+import { Download, FileText, Loader2, MonitorDown, Plus, Redo2, RefreshCw, RotateCcw, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DESKTOP_DOWNLOAD_FILE, DESKTOP_DOWNLOAD_URL } from '@/lib/download';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -79,6 +80,24 @@ export default function TopBar({
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+        {DESKTOP_DOWNLOAD_URL && (
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="h-8 shrink-0 gap-1.5 rounded-[10px] px-2 text-[12.5px] text-slate-600 hover:bg-white/80 hover:text-foreground hover:shadow-xs sm:px-2.5"
+            title={`下载 Windows 桌面版（${DESKTOP_DOWNLOAD_FILE}）`}
+          >
+            <a
+              href={DESKTOP_DOWNLOAD_URL}
+              download={DESKTOP_DOWNLOAD_FILE}
+              aria-label={`下载 Windows 桌面版（${DESKTOP_DOWNLOAD_FILE}）`}
+            >
+              <MonitorDown className="size-3.5 text-primary" />
+              <span className="hidden lg:inline">下载桌面版</span>
+            </a>
+          </Button>
+        )}
         {hasFile && (
           <>
             <div className="flex items-center gap-0.5 rounded-xl border border-slate-200/75 bg-white/55 p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">

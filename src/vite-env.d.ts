@@ -2,4 +2,5 @@
 
 interface ImportMetaEnv {
   readonly MIAODA_CLIENT_BASE_PATH: string;
+  readonly MIAODA_DOWNLOAD_URL?: string;
 }

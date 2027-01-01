@@ -15,6 +15,10 @@ export default defineConfig({
   define: {
     // 路由 basename 与资源前缀都跟随部署子路径
     'import.meta.env.MIAODA_CLIENT_BASE_PATH': JSON.stringify(basePath),
+    // 桌面版 exe 由 npm run build:pages 末尾复制到 docs/downloads/JiaogaoTai.exe
+    'import.meta.env.MIAODA_DOWNLOAD_URL': JSON.stringify(
+      `${basePath.replace(/\/?$/, '/')}downloads/JiaogaoTai.exe`,
+    ),
   },
   resolve: {
     alias: {
