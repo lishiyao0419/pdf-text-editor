@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { FileUp, ListChecks, Loader2, MousePointerClick, Plus } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import EmptyState from '@/components/PdfWorkspace/EmptyState';
 import EditList from '@/components/PdfWorkspace/EditList';
 import FormatBar from '@/components/PdfWorkspace/FormatBar';
 import PdfPageView from '@/components/PdfWorkspace/PdfPageView';
 import TopBar from '@/components/PdfWorkspace/TopBar';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Sheet,
   SheetContent,
@@ -100,6 +110,7 @@ export default function HomePage() {
   });
   const [exporting, setExporting] = useState(false);
   const [editsOpen, setEditsOpen] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [stageWidth, setStageWidth] = useState(() => Math.max(window.innerWidth - 360, 320));
   const [dpr] = useState(() => Math.min(window.devicePixelRatio || 1, 2));
 
@@ -123,8 +134,7 @@ export default function HomePage() {
     return () => observer.disconnect();
   }, []);
 
-  const openFile = useCallback(async (file: File) => {
-    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const openFile = useCallback(async (file: File) => {    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     if (!isPdf) {
       toast.error('请选择 PDF 文件');
       return;
@@ -168,6 +178,22 @@ export default function HomePage() {
     }
   }, []);
 
+  const requestOpen = useCallback(
+    (file: File) => {
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      if (!isPdf) {
+        toast.error('请选择 PDF 文件');
+        return;
+      }
+      if (Object.keys(edits).length > 0) {
+        setPendingFile(file);
+        return;
+      }
+      void openFile(file);
+    },
+    [edits, openFile],
+  );
+
   const pickFile = useCallback(() => {
     fileInputRef.current?.click();
   }, []);
@@ -175,7 +201,7 @@ export default function HomePage() {
   const handleFileInput = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (file) void openFile(file);
+    if (file) requestOpen(file);
   };
 
   const handleBlocks = useCallback((pageIndex: number, blocks: ITextBlock[]) => {
@@ -572,7 +598,7 @@ export default function HomePage() {
     dragDepth.current = 0;
     setDragging(false);
     const file = event.dataTransfer.files?.[0];
-    if (file) void openFile(file);
+    if (file) requestOpen(file);
   };
 
   const editList = Object.values(edits).sort(
@@ -734,6 +760,36 @@ export default function HomePage() {
             松开鼠标打开这份 PDF
           </div>
         </div>
+      )}
+
+      {source && (
+        <AlertDialog
+          open={pendingFile !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingFile(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>换文件会清掉当前 {editList.length} 处改动？</AlertDialogTitle>
+              <AlertDialogDescription>
+                当前 PDF 的改动不会带入新文件；如果需要保留，请先取消并导出 PDF。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>取消</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  const next = pendingFile;
+                  setPendingFile(null);
+                  if (next) void openFile(next);
+                }}
+              >
+                打开新文件
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
 
       {source && (

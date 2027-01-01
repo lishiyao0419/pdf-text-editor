@@ -46,12 +46,12 @@ export default function TopBar({
   const hasFile = fileName !== null;
 
   return (
-    <header className="relative z-40 flex h-14 shrink-0 items-center gap-3 border-b border-slate-200/75 bg-white/72 px-3 shadow-[0_1px_2px_rgba(15,23,42,0.035)] backdrop-blur-xl supports-[backdrop-filter]:bg-white/65 sm:px-4">
+    <header className="relative z-40 flex h-14 shrink-0 items-center gap-2 border-b border-slate-200/75 bg-white/72 px-2.5 shadow-[0_1px_2px_rgba(15,23,42,0.035)] backdrop-blur-xl supports-[backdrop-filter]:bg-white/65 sm:gap-3 sm:px-4">
       <div className="flex shrink-0 items-center gap-2.5">
         <span className="grid size-8 place-items-center rounded-[10px] bg-primary text-[15px] font-semibold text-primary-foreground shadow-[0_1px_2px_rgba(15,23,42,0.14),0_6px_14px_-6px_hsl(6_68%_48%_/_0.55)] ring-1 ring-inset ring-white/20">
           校
         </span>
-        <div className="leading-none">
+        <div className="hidden leading-none sm:block">
           <div className="text-[15px] font-semibold tracking-tight text-foreground">校稿台</div>
           <div className="mt-1 hidden text-[9.5px] font-medium tracking-[0.16em] text-muted-foreground/80 sm:block">
             PDF 文字校改
@@ -78,7 +78,7 @@ export default function TopBar({
         </div>
       )}
 
-      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
         {hasFile && (
           <>
             <div className="flex items-center gap-0.5 rounded-xl border border-slate-200/75 bg-white/55 p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
@@ -117,8 +117,8 @@ export default function TopBar({
                 aria-pressed={insertMode}
                 className={
                   insertMode
-                    ? 'h-8 shrink-0 gap-1.5 rounded-[10px] px-2.5 text-[12.5px] shadow-sm'
-                    : 'h-8 shrink-0 gap-1.5 rounded-[10px] border-slate-200/75 bg-white/55 px-2.5 text-[12.5px] text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] hover:border-slate-300/80 hover:bg-white hover:text-foreground hover:shadow-xs'
+                    ? 'h-8 shrink-0 gap-1.5 rounded-[10px] px-2 text-[12.5px] shadow-sm sm:px-2.5'
+                    : 'h-8 shrink-0 gap-1.5 rounded-[10px] border-slate-200/75 bg-white/55 px-2 text-[12.5px] text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] hover:border-slate-300/80 hover:bg-white hover:text-foreground hover:shadow-xs sm:px-2.5'
                 }
               >
                 <Plus className="size-3.5" />
@@ -130,7 +130,7 @@ export default function TopBar({
                 size="sm"
                 onClick={onPickFile}
                 title="换一份 PDF"
-                className="h-8 shrink-0 gap-1.5 rounded-[10px] px-2.5 text-[12.5px] text-slate-600 hover:bg-white/80 hover:text-foreground hover:shadow-xs"
+                className="h-8 shrink-0 gap-1.5 rounded-[10px] px-2 text-[12.5px] text-slate-600 hover:bg-white/80 hover:text-foreground hover:shadow-xs sm:px-2.5"
               >
                 <RefreshCw className="size-3.5" />
                 <span className="hidden sm:inline">换文件</span>
@@ -142,7 +142,7 @@ export default function TopBar({
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-8 shrink-0 gap-1.5 rounded-[10px] px-2.5 text-[12.5px] text-slate-500 hover:bg-white/80 hover:text-foreground hover:shadow-xs"
+                      className="h-8 shrink-0 gap-1.5 rounded-[10px] px-2 text-[12.5px] text-slate-500 hover:bg-white/80 hover:text-foreground hover:shadow-xs sm:px-2.5"
                     >
                       <RotateCcw className="size-3.5" />
                       <span className="hidden lg:inline">还原全部</span>
@@ -167,7 +167,7 @@ export default function TopBar({
                 size="sm"
                 onClick={onExport}
                 disabled={exporting || editCount === 0}
-                className="h-8 shrink-0 gap-1.5 rounded-[10px] px-3.5 text-[12.5px] shadow-[0_1px_2px_rgba(15,23,42,0.12),0_6px_16px_-8px_hsl(6_68%_48%_/_0.7)]"
+                className="h-8 shrink-0 gap-1.5 rounded-[10px] px-3 text-[12.5px] shadow-[0_1px_2px_rgba(15,23,42,0.12),0_6px_16px_-8px_hsl(6_68%_48%_/_0.7)] sm:px-3.5"
               >
                 {exporting ? (
                   <Loader2 className="size-3.5 animate-spin" />
