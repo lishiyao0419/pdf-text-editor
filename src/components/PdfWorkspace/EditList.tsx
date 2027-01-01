@@ -14,7 +14,7 @@ export default function EditList({ edits, onRevert, onJump }: EditListProps) {
         <PenLine className="size-5 text-muted-foreground/70" />
         <p className="font-serif text-sm text-foreground">还没有改动</p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          点页面上的任意一段文字，像在 Word 里一样直接改；想凭空添一段字，点顶栏「加文字」再点页面空白处。
+          点进页面文字定位光标，拖选后可改字、删字、加粗、改字号字色；想凭空添一段，点顶栏「加文字」再点页面空白处。
         </p>
       </div>
     );

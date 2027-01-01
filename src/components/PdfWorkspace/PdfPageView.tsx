@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import BlockEditor from './BlockEditor';
 import InsertEditor from './InsertEditor';
@@ -7,7 +7,7 @@ import { groupLinesIntoBlocks } from '@/lib/group-blocks';
 import {
   blockBoxPx,
   editCoverRects,
-  editPreviewLines,
+  editPreviewPieces,
   fontFamilyFor,
 } from '@/lib/line-geometry';
 import { sampleLineInk } from '@/lib/sample-ink';
@@ -16,6 +16,7 @@ import type {
   ILineInk,
   IPageSize,
   IPendingInsert,
+  IRun,
   ITextBlock,
 } from '@/lib/pdf-types';
 
@@ -28,23 +29,53 @@ interface PdfPageViewProps {
   blocks: ITextBlock[] | undefined;
   inkByLine: Record<string, ILineInk>;
   edits: Record<string, IBlockEdit>;
-  editing: { blockId: string; point: { x: number; y: number } | null } | null;
+  editing: { blockId: string; point: { x: number; y: number } | null; clickCount: number } | null;
   insertMode: boolean;
   insertSize: number;
   pendingInsert: IPendingInsert | null;
   onBlocks: (pageIndex: number, blocks: ITextBlock[]) => void;
   onInk: (pageIndex: number, samples: Record<string, ILineInk>) => void;
-  onSelectBlock: (blockId: string, point: { x: number; y: number }) => void;
+  onSelectBlock: (blockId: string, point: { x: number; y: number }, clickCount: number) => void;
   onCancelEdit: () => void;
-  onApplyEdit: (block: ITextBlock, text: string) => Promise<void>;
+  onApplyEdit: (block: ITextBlock, runs: IRun[][], text: string) => Promise<void>;
   onInsertPoint: (pageIndex: number, x: number, baseline: number, width: number) => void;
   onSelectInsert: (blockId: string) => void;
-  onCommitInsert: (text: string) => Promise<void>;
+  onCommitInsert: (runs: IRun[][], text: string) => Promise<void>;
   onCancelInsert: () => void;
 }
 
 const FALLBACK_BG: [number, number, number] = [255, 255, 255];
 const FALLBACK_FG: [number, number, number] = [24, 24, 28];
+
+/** 把一处改动排好版的富文本渲染成预览叠层（粗体 / 斜体 / 下划线 / 颜色 / 字号都照实显示） */
+function renderEditPieces(edit: IBlockEdit, scale: number): ReactNode[] {
+  return editPreviewPieces(edit, scale).map((piece) => (
+    <span
+      key={piece.key}
+      className="pointer-events-none absolute whitespace-pre"
+      style={{
+        left: piece.left,
+        bottom: piece.bottom,
+        fontSize: piece.fontSize,
+        lineHeight: 1,
+        color: `rgb(${piece.color[0]}, ${piece.color[1]}, ${piece.color[2]})`,
+        fontFamily: fontFamilyFor(piece.fontKey),
+        fontWeight: piece.bold ? 700 : 400,
+        fontStyle: piece.italic ? 'italic' : 'normal',
+        // 改过的字统一带下划线：手动加的下划线是实线，其余用朱红波浪线标出改动
+        textDecorationLine: 'underline',
+        textDecorationStyle: piece.underline ? 'solid' : 'wavy',
+        textDecorationColor: piece.underline
+          ? `rgb(${piece.color[0]}, ${piece.color[1]}, ${piece.color[2]})`
+          : 'var(--primary)',
+        textDecorationThickness: piece.underline ? Math.max(piece.fontSize * 0.06, 1) : '1.5px',
+        textUnderlineOffset: piece.underline ? Math.max(piece.fontSize * 0.12, 2) : 3,
+      }}
+    >
+      {piece.text}
+    </span>
+  ));
+}
 
 export default function PdfPageView({
   doc,
@@ -205,12 +236,14 @@ export default function PdfPageView({
                   <BlockEditor
                     key={block.id}
                     block={block}
+                    initialRuns={edit ? edit.runs : null}
                     initialText={edit ? edit.text : block.text}
                     initialPoint={editing.point}
+                    clickCount={editing.clickCount}
                     scale={scale}
                     bg={firstLineInk?.bg ?? FALLBACK_BG}
                     fg={firstLineInk?.fg ?? FALLBACK_FG}
-                    onCommit={(text) => onApplyEdit(block, text)}
+                    onCommit={(runs, text) => onApplyEdit(block, runs, text)}
                     onCancel={onCancelEdit}
                   />
                 );
@@ -218,7 +251,7 @@ export default function PdfPageView({
 
               if (edit) {
                 const coverRects = editCoverRects(edit, scale);
-                const lines = editPreviewLines(edit, scale);
+                const box = blockBoxPx(block, scale);
                 return (
                   <div key={block.id}>
                     {coverRects.map((rect, index) => (
@@ -234,42 +267,24 @@ export default function PdfPageView({
                         }}
                       />
                     ))}
-                    {lines.map((line, index) =>
-                      line.text ? (
-                        <span
-                          key={`t-${index}`}
-                          className="pointer-events-none absolute whitespace-pre"
-                          style={{
-                            left: line.left,
-                            bottom: line.bottom,
-                            fontSize: line.fontSize,
-                            lineHeight: 1,
-                            color: `rgb(${edit.fg[0]}, ${edit.fg[1]}, ${edit.fg[2]})`,
-                            fontFamily: fontFamilyFor(edit.fontKey),
-                            textDecorationLine: 'underline',
-                            textDecorationStyle: 'wavy',
-                            textDecorationColor: 'var(--primary)',
-                            textDecorationThickness: '1.5px',
-                            textUnderlineOffset: 3,
-                          }}
-                        >
-                          {line.text}
-                        </span>
-                      ) : null,
-                    )}
+                    {renderEditPieces(edit, scale)}
                     <button
                       type="button"
                       onClick={(event) =>
-                        onSelectBlock(block.id, { x: event.clientX, y: event.clientY })
+                        onSelectBlock(
+                          block.id,
+                          { x: event.clientX, y: event.clientY },
+                          event.detail,
+                        )
                       }
-                      title="点击继续修改"
+                      title="点哪儿改哪儿：直接定位光标，拖选文字后可调格式"
                       aria-label={`已修改的段落：${edit.text.replace(/\n/g, ' ').slice(0, 40) || '已清空'}`}
                       className="absolute cursor-text rounded-[2px] focus-visible:outline-2 focus-visible:outline-primary"
                       style={{
-                        left: blockBoxPx(block, scale).left - 1,
-                        bottom: blockBoxPx(block, scale).bottom,
-                        width: Math.max(blockBoxPx(block, scale).width + 2, 10),
-                        height: blockBoxPx(block, scale).height,
+                        left: box.left - 1,
+                        bottom: box.bottom,
+                        width: Math.max(box.width + 2, 10),
+                        height: box.height,
                       }}
                     />
                   </div>
@@ -282,11 +297,11 @@ export default function PdfPageView({
                   key={block.id}
                   type="button"
                   onClick={(event) =>
-                    onSelectBlock(block.id, { x: event.clientX, y: event.clientY })
+                    onSelectBlock(block.id, { x: event.clientX, y: event.clientY }, event.detail)
                   }
-                  title={block.text}
+                  title="点哪儿改哪儿：直接定位光标，拖选文字后可调格式"
                   aria-label={`编辑段落：${block.text.slice(0, 40)}`}
-                  className="absolute cursor-text rounded-[2px] transition-colors hover:bg-primary/10 focus-visible:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary"
+                  className="absolute cursor-text rounded-[2px] transition-colors hover:bg-primary/[0.06] focus-visible:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary"
                   style={{
                     left: box.left,
                     bottom: box.bottom,
@@ -312,46 +327,27 @@ export default function PdfPageView({
                 pageHeight={pageSize.height}
                 scale={scale}
                 initialText={pendingHere.initialText ?? edit.text}
+                initialRuns={pendingHere.initialRuns ?? edit.runs}
                 onCommit={onCommitInsert}
                 onCancel={onCancelInsert}
               />
             );
           }
-          const lines = editPreviewLines(edit, scale);
           const topPx = (pageSize.height - (edit.baseline + edit.size * 0.93)) * scale;
           const boxW = Math.max((edit.x2 - edit.x) * scale, 16);
-          const boxH = Math.max(edit.lineCount * edit.leading * scale, edit.size * scale);
+          const lastLine = edit.lines[edit.lines.length - 1];
+          const boxH = lastLine
+            ? (lastLine.drop + lastLine.size * 1.4) * scale
+            : edit.size * scale;
           return (
             <div key={edit.blockId}>
-              {lines.map((line, index) =>
-                line.text ? (
-                  <span
-                    key={`t-${index}`}
-                    className="pointer-events-none absolute whitespace-pre"
-                    style={{
-                      left: line.left,
-                      bottom: line.bottom,
-                      fontSize: line.fontSize,
-                      lineHeight: 1,
-                      color: `rgb(${edit.fg[0]}, ${edit.fg[1]}, ${edit.fg[2]})`,
-                      fontFamily: fontFamilyFor(edit.fontKey),
-                      textDecorationLine: 'underline',
-                      textDecorationStyle: 'wavy',
-                      textDecorationColor: 'var(--primary)',
-                      textDecorationThickness: '1.5px',
-                      textUnderlineOffset: 3,
-                    }}
-                  >
-                    {line.text}
-                  </span>
-                ) : null,
-              )}
+              {renderEditPieces(edit, scale)}
               <button
                 type="button"
                 onClick={() => onSelectInsert(edit.blockId)}
                 title="点击修改这段新增文字"
                 aria-label={`新增文字：${edit.text.replace(/\n/g, ' ').slice(0, 40)}`}
-                className="absolute cursor-text rounded-[2px] hover:bg-primary/10 focus-visible:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary"
+                className="absolute cursor-text rounded-[2px] hover:bg-primary/[0.06] focus-visible:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary"
                 style={{ left: edit.x * scale, top: topPx, width: boxW, height: boxH }}
               />
             </div>
@@ -369,6 +365,7 @@ export default function PdfPageView({
             pageHeight={pageSize.height}
             scale={scale}
             initialText={pendingHere.initialText ?? ''}
+            initialRuns={pendingHere.initialRuns}
             onCommit={onCommitInsert}
             onCancel={onCancelInsert}
           />

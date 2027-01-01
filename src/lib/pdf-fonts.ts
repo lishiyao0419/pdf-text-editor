@@ -3,7 +3,7 @@ import { loadNotoFontBytes } from './asset-url';
 import { pdfFontkit } from './pdf-fontkit';
 import type { BaseFontKind, FontKey } from './pdf-types';
 
-// EXPORTS: pickFontKey, hasCjkText, sanitizeText, getMeasureFont
+// EXPORTS: pickFontKey, hasCjkText, sanitizeText, getMeasureFont, standardFontName
 
 const CJK_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/;
 const WIN_ANSI_EXTRA_RE =
@@ -33,8 +33,31 @@ export function sanitizeText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
+/** 拉丁标准字体在「粗体 / 斜体」四种组合下对应的 PDF 内置字体 */
+const STD_VARIANTS: Record<'sans' | 'serif' | 'mono', [StandardFonts, StandardFonts, StandardFonts, StandardFonts]> = {
+  sans: [
+    StandardFonts.Helvetica,
+    StandardFonts.HelveticaBold,
+    StandardFonts.HelveticaOblique,
+    StandardFonts.HelveticaBoldOblique,
+  ],
+  serif: [
+    StandardFonts.TimesRoman,
+    StandardFonts.TimesRomanBold,
+    StandardFonts.TimesRomanItalic,
+    StandardFonts.TimesRomanBoldItalic,
+  ],
+  mono: [StandardFonts.Courier, StandardFonts.CourierBold, StandardFonts.CourierOblique, StandardFonts.CourierBoldOblique],
+};
+
+/** 给定字族与粗斜体，返回应使用/嵌入的标准字体名；内嵌中文字体没有粗斜体，由调用方做仿粗/仿斜 */
+export function standardFontName(key: Exclude<FontKey, 'embed'>, bold: boolean, italic: boolean): StandardFonts {
+  const idx = (bold ? 1 : 0) + (italic ? 2 : 0);
+  return STD_VARIANTS[key][idx];
+}
+
 interface IMeasureKit {
-  fonts: Record<FontKey, PDFFont>;
+  fonts: Map<string, PDFFont>;
 }
 
 let kitPromise: Promise<IMeasureKit> | null = null;
@@ -43,12 +66,20 @@ async function createKit(): Promise<IMeasureKit> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(pdfFontkit);
   const fontBytes = await loadNotoFontBytes();
-  const fonts: Record<FontKey, PDFFont> = {
-    embed: await doc.embedFont(fontBytes, { subset: true }),
-    sans: await doc.embedFont(StandardFonts.Helvetica),
-    serif: await doc.embedFont(StandardFonts.TimesRoman),
-    mono: await doc.embedFont(StandardFonts.Courier),
-  };
+  const fonts = new Map<string, PDFFont>();
+  fonts.set('embed', await doc.embedFont(fontBytes, { subset: true }));
+  const seen = new Set<StandardFonts>();
+  for (const key of ['sans', 'serif', 'mono'] as const) {
+    for (const bold of [false, true]) {
+      for (const italic of [false, true]) {
+        const name = standardFontName(key, bold, italic);
+        if (!seen.has(name)) {
+          seen.add(name);
+          fonts.set(name, await doc.embedFont(name));
+        }
+      }
+    }
+  }
   return { fonts };
 }
 
@@ -63,7 +94,14 @@ function getMeasureKit(): Promise<IMeasureKit> {
 }
 
 /** 量字宽用的字体对象——和导出时实际嵌入的是同一份字体，度量完全一致 */
-export async function getMeasureFont(key: FontKey): Promise<PDFFont> {
+export async function getMeasureFont(key: FontKey, bold = false, italic = false): Promise<PDFFont> {
   const kit = await getMeasureKit();
-  return kit.fonts[key];
+  if (key === 'embed') {
+    const font = kit.fonts.get('embed');
+    if (!font) throw new Error('measure font missing: embed');
+    return font;
+  }
+  const font = kit.fonts.get(standardFontName(key, bold, italic));
+  if (!font) throw new Error('measure font missing');
+  return font;
 }

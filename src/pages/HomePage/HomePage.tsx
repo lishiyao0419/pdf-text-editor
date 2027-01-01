@@ -3,6 +3,7 @@ import { ListChecks, Loader2, MousePointerClick, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import EmptyState from '@/components/PdfWorkspace/EmptyState';
 import EditList from '@/components/PdfWorkspace/EditList';
+import FormatBar from '@/components/PdfWorkspace/FormatBar';
 import PdfPageView from '@/components/PdfWorkspace/PdfPageView';
 import TopBar from '@/components/PdfWorkspace/TopBar';
 import {
@@ -15,21 +16,26 @@ import {
 } from '@/components/ui/sheet';
 import { openPdfTask } from '@/lib/pdf-document';
 import { buildEditedPdf } from '@/lib/pdf-export';
-import { getMeasureFont, pickFontKey } from '@/lib/pdf-fonts';
+import { normalizeParagraphText } from '@/lib/paragraph-layout';
+import {
+  activeEditor,
+  applyFontSize,
+  applyForeColor,
+  FONT_SIZE_STEPS,
+  queryActiveFormat,
+  toggleInline,
+  type IActiveFormat,
+} from '@/lib/rich-edit';
+import { layoutRichRuns, normalizeRuns, runsHaveStyles, runsToPlain } from '@/lib/rich-layout';
 import type {
   IBlockEdit,
   ILineInk,
   IPageSize,
   IPdfSource,
   IPendingInsert,
+  IRun,
   ITextBlock,
 } from '@/lib/pdf-types';
-import {
-  layoutBlockToBox,
-  layoutParagraph,
-  normalizeParagraphText,
-  type IParaLayout,
-} from '@/lib/paragraph-layout';
 
 interface IEditState {
   current: Record<string, IBlockEdit>;
@@ -40,6 +46,7 @@ interface IEditState {
 interface IEditingTarget {
   blockId: string;
   point: { x: number; y: number } | null;
+  clickCount: number;
 }
 
 const EMPTY_EDITS: IEditState = { current: {}, past: [], future: [] };
@@ -84,6 +91,13 @@ export default function HomePage() {
   const [insertMode, setInsertMode] = useState(false);
   const [insertSize, setInsertSize] = useState(12);
   const [pendingInsert, setPendingInsert] = useState<IPendingInsert | null>(null);
+  const [formatState, setFormatState] = useState<IActiveFormat>({
+    bold: false,
+    italic: false,
+    underline: false,
+    sizePt: 12,
+    color: null,
+  });
   const [exporting, setExporting] = useState(false);
   const [editsOpen, setEditsOpen] = useState(false);
   const [stageWidth, setStageWidth] = useState(() => Math.max(window.innerWidth - 360, 320));
@@ -173,23 +187,30 @@ export default function HomePage() {
     setInkByLine((prev) => ({ ...prev, ...samples }));
   }, []);
 
-  const handleSelectBlock = useCallback((blockId: string, point: { x: number; y: number }) => {
-    setEditing({ blockId, point });
-  }, []);
+  const handleSelectBlock = useCallback(
+    (blockId: string, point: { x: number; y: number }, clickCount: number) => {
+      setPendingInsert(null);
+      setEditing({ blockId, point, clickCount });
+    },
+    [],
+  );
 
   const handleCancelEdit = useCallback(() => {
     setEditing(null);
   }, []);
 
   const handleApplyEdit = useCallback(
-    async (block: ITextBlock, rawText: string) => {
+    async (block: ITextBlock, rawRuns: IRun[][], rawText: string) => {
+      void rawText;
       const token = docTokenRef.current;
-      const text = normalizeParagraphText(rawText);
+      const normalized = normalizeRuns(rawRuns, block.size);
+      const text = runsToPlain(normalized);
       const original = normalizeParagraphText(block.text);
       const ink = inkByLine[block.lines[0]?.id ?? ''] ?? FALLBACK_INK;
       setEditing(null);
 
-      if (text === original) {
+      // 文字和格式都没变：不算改动
+      if (text === original && !runsHaveStyles(normalized, block.size)) {
         setEditState((prev) => pushEdits(prev, dropEdit(prev.current, block.id)));
         return;
       }
@@ -214,32 +235,41 @@ export default function HomePage() {
         const cleared: IBlockEdit = {
           ...base,
           fontSize: block.size,
-          fontKey: block.baseKind,
-          lineTexts: [],
-          lineOffsets: [],
+          runs: [],
+          lines: [],
         };
         setEditState((prev) => pushEdits(prev, { ...prev.current, [block.id]: cleared }));
         return;
       }
 
-      let layout: IParaLayout;
+      let layout: Awaited<ReturnType<typeof layoutRichRuns>>;
       try {
-        layout = await layoutBlockToBox(text, block.baseKind, block.size, block.lineCount, boxWidth);
+        layout = await layoutRichRuns(normalized, block.baseKind, block.size, boxWidth, {
+          leadingRatio: block.leading / Math.max(block.size, 1),
+          allowedLines: block.lineCount,
+        });
       } catch {
         toast.error('字体没加载出来，这段文字暂时写不进去');
         return;
       }
       if (token !== docTokenRef.current) return;
 
-      const lineOffsets = layout.lines.map((_, index) =>
-        block.align === 'center' ? Math.max((boxWidth - layout.widths[index]) / 2, 0) : 0,
-      );
+      if (block.align === 'center') {
+        for (const line of layout.lines) {
+          const offset = Math.max((boxWidth - line.width) / 2, 0);
+          if (offset > 0) {
+            line.pieces.forEach((piece) => {
+              piece.x += offset;
+            });
+          }
+        }
+      }
+
       const edit: IBlockEdit = {
         ...base,
         fontSize: layout.fontSize,
-        fontKey: layout.fontKey,
-        lineTexts: layout.lines,
-        lineOffsets,
+        runs: normalized,
+        lines: layout.lines,
       };
       setEditState((prev) => pushEdits(prev, { ...prev.current, [block.id]: edit }));
     },
@@ -274,6 +304,7 @@ export default function HomePage() {
         width: edit.x2 - edit.x,
         blockId: edit.blockId,
         initialText: edit.text,
+        initialRuns: edit.runs,
       });
     },
     [edits],
@@ -284,11 +315,13 @@ export default function HomePage() {
   }, []);
 
   const handleCommitInsert = useCallback(
-    async (rawText: string) => {
+    async (rawRuns: IRun[][], rawText: string) => {
+      void rawText;
       const pending = pendingInsert;
       if (!pending) return;
       const token = docTokenRef.current;
-      const text = normalizeParagraphText(rawText);
+      const normalized = normalizeRuns(rawRuns, pending.size);
+      const text = runsToPlain(normalized);
       setPendingInsert(null);
 
       if (!text) {
@@ -300,11 +333,11 @@ export default function HomePage() {
         return;
       }
 
-      const fontKey = pickFontKey(text, 'serif');
-      let lines: string[];
+      let layout: Awaited<ReturnType<typeof layoutRichRuns>>;
       try {
-        const font = await getMeasureFont(fontKey);
-        lines = layoutParagraph(font, text, pending.size, pending.width).lines;
+        layout = await layoutRichRuns(normalized, 'serif', pending.size, pending.width, {
+          leadingRatio: INSERT_LEADING,
+        });
       } catch {
         toast.error('字体没加载出来，这段文字暂时写不进去');
         return;
@@ -322,18 +355,81 @@ export default function HomePage() {
         x2: pending.x + pending.width,
         baseline: pending.baseline,
         size: pending.size,
-        lineCount: lines.length,
+        lineCount: layout.lines.length,
         leading: pending.size * INSERT_LEADING,
         fontSize: pending.size,
-        fontKey,
-        lineTexts: lines,
-        lineOffsets: lines.map(() => 0),
+        runs: normalized,
+        lines: layout.lines,
         bg: FALLBACK_INK.bg,
         fg: FALLBACK_INK.fg,
       };
       setEditState((prev) => pushEdits(prev, { ...prev.current, [blockId]: edit }));
     },
     [pendingInsert],
+  );
+
+  // 进入 / 退出编辑态时，同步格式工具条的当前状态（粗体、斜体、下划线、字号、字色）
+  const editorActive = editing !== null || pendingInsert !== null;
+
+  const refreshFormat = useCallback(() => {
+    const ae = activeEditor();
+    if (!ae) return;
+    const scale = Number(ae.dataset.editorScale || 1);
+    const fallback = Number(ae.dataset.editorDefaultSize || 12);
+    const f = queryActiveFormat(scale, fallback);
+    if (f) setFormatState(f);
+  }, []);
+
+  useEffect(() => {
+    if (!editorActive) return;
+    const onChange = () => refreshFormat();
+    document.addEventListener('selectionchange', onChange);
+    document.addEventListener('input', onChange, true);
+    document.addEventListener('keyup', onChange, true);
+    document.addEventListener('mouseup', onChange, true);
+    // 编辑器在本次渲染里刚挂载，等下一帧再读一次当前格式
+    const raf = window.requestAnimationFrame(() => refreshFormat());
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener('selectionchange', onChange);
+      document.removeEventListener('input', onChange, true);
+      document.removeEventListener('keyup', onChange, true);
+      document.removeEventListener('mouseup', onChange, true);
+    };
+  }, [editorActive, refreshFormat]);
+
+  const handleToggleFormat = useCallback(
+    (cmd: 'bold' | 'italic' | 'underline') => {
+      toggleInline(cmd);
+      refreshFormat();
+    },
+    [refreshFormat],
+  );
+
+  const handleFormatColor = useCallback(
+    (hex: string) => {
+      applyForeColor(hex);
+      refreshFormat();
+    },
+    [refreshFormat],
+  );
+
+  const handleStepSize = useCallback(
+    (dir: 1 | -1) => {
+      const ae = activeEditor();
+      if (!ae) return;
+      const scale = Number(ae.dataset.editorScale || 1);
+      const fallback = Number(ae.dataset.editorDefaultSize || 12);
+      const cur = queryActiveFormat(scale, fallback)?.sizePt ?? fallback;
+      const next =
+        dir > 0
+          ? (FONT_SIZE_STEPS.find((s) => s > cur + 0.2) ?? FONT_SIZE_STEPS[FONT_SIZE_STEPS.length - 1])
+          : ([...FONT_SIZE_STEPS].reverse().find((s) => s < cur - 0.2) ?? FONT_SIZE_STEPS[0]);
+      if (Math.abs(next - cur) < 0.05) return;
+      applyFontSize(next, scale);
+      refreshFormat();
+    },
+    [refreshFormat],
   );
 
   // 添加文字模式下按 Esc 退出落笔状态
@@ -520,7 +616,21 @@ export default function HomePage() {
         <main ref={scrollRef} className="relative min-w-0 flex-1 overflow-y-auto">
           {source ? (
             <div className="proof-mat flex min-h-full flex-col items-center gap-6 px-3 py-6 sm:px-8 sm:py-8">
-              {insertMode ? (
+              {editorActive ? (
+                <div className="sticky top-2 z-40 flex w-full self-stretch justify-center">
+                  <FormatBar
+                    state={formatState}
+                    onToggle={handleToggleFormat}
+                    onColor={handleFormatColor}
+                    onStepSize={handleStepSize}
+                    hint={
+                      pendingInsert
+                        ? 'Enter 换行 · 点空白处完成 · Esc 取消'
+                        : '拖选文字可加粗 / 斜体 / 下划线 · Enter 完成 · Esc 取消'
+                    }
+                  />
+                </div>
+              ) : insertMode ? (
                 <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-full border border-primary/50 bg-card px-3.5 py-1 text-center text-xs text-primary shadow-xs">
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     <Plus className="size-3.5 shrink-0" />
@@ -545,7 +655,7 @@ export default function HomePage() {
               ) : (
                 <div className="flex items-center gap-1.5 rounded-full border bg-card/90 px-3.5 py-1 text-center text-xs text-muted-foreground shadow-xs">
                   <MousePointerClick className="size-3.5 shrink-0 text-primary" />
-                  点任意一段文字，光标落在哪儿改哪儿 · Shift+Enter 换行 · Enter 完成 · 想另加一段字点「加文字」
+                  点进文字定位光标，拖选后可加粗 / 改字号字色 · Enter 完成 · 想另加一段点「加文字」
                 </div>
               )}
               {source.pageSizes.map((size, index) => (

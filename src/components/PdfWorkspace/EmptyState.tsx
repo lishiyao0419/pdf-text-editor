@@ -29,7 +29,7 @@ export default function EmptyState({ loading, dragging, onPick }: EmptyStateProp
           把 PDF 放到校稿台上
         </h1>
         <p className="mx-auto mt-3 max-w-[400px] text-sm leading-relaxed text-muted-foreground">
-          导入后像在 Word 里一样直接点进段落打字，自动换行、自动排回原位，其余版式原样保留。
+          导入后像在 Word 里一样直接点进段落定位光标、拖选文字，改字、添字、加粗、改字号字色，其余版式原样保留。
         </p>
 
         <div className="mt-7">
@@ -47,11 +47,11 @@ export default function EmptyState({ loading, dragging, onPick }: EmptyStateProp
         <div className="mx-auto mt-8 grid max-w-[430px] grid-cols-1 gap-2.5 border-t pt-5 text-left text-xs text-muted-foreground sm:grid-cols-2 sm:gap-x-5 sm:gap-y-3">
           <div className="flex items-start gap-1.5">
             <PenLine className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            <span>点段落直接打字、拖选、粘贴，Enter 完成</span>
+            <span>点文字定位光标、拖选后改字删字，Enter 完成</span>
           </div>
           <div className="flex items-start gap-1.5">
             <CornerDownLeft className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            <span>写长了自动换行，行数超了自动缩字号</span>
+            <span>选中文字可加粗、斜体、下划线、改字号字色</span>
           </div>
           <div className="flex items-start gap-1.5">
             <Undo2 className="mt-0.5 size-3.5 shrink-0 text-primary" />

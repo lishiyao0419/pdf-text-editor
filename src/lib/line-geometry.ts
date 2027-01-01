@@ -1,6 +1,6 @@
-import type { FontKey, IBlockEdit, ITextBlock } from './pdf-types';
+import type { FontKey, IBlockEdit, ITextBlock, Rgb255 } from './pdf-types';
 
-// EXPORTS: IBoxPx, IPreviewLine, blockBoxPx, editCoverRects, editPreviewLines, fontFamilyFor
+// EXPORTS: IBoxPx, IPreviewPiece, blockBoxPx, editCoverRects, editPreviewPieces, fontFamilyFor
 
 /** 定位盒，单位为 CSS px，bottom 自页面底部起算 */
 export interface IBoxPx {
@@ -23,9 +23,8 @@ export function blockBoxPx(block: ITextBlock, scale: number): IBoxPx {
   };
 }
 
-/** 预览里盖住原文字用的色块：原段落每一行对应一块 */
+/** 预览里盖住原文字用的色块：原段落每一行对应一块（新增文字没有要遮盖的原文） */
 export function editCoverRects(edit: IBlockEdit, scale: number): IBoxPx[] {
-  // 新增的文字没有要遮盖的原文
   if (edit.kind === 'insert') return [];
   const rects: IBoxPx[] = [];
   for (let i = 0; i < edit.lineCount; i += 1) {
@@ -40,22 +39,42 @@ export function editCoverRects(edit: IBlockEdit, scale: number): IBoxPx[] {
   return rects;
 }
 
-/** 预览里重排后的每一行文字 */
-export interface IPreviewLine {
+/** 预览里重排后的一截文字（带样式） */
+export interface IPreviewPiece {
+  key: string;
   left: number;
   bottom: number;
   fontSize: number;
   text: string;
+  color: Rgb255;
+  fontKey: FontKey;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
 }
 
-export function editPreviewLines(edit: IBlockEdit, scale: number): IPreviewLine[] {
-  const leadingScaled = edit.leading * (edit.fontSize / edit.size);
-  return edit.lineTexts.map((text, i) => ({
-    left: (edit.x + (edit.lineOffsets[i] ?? 0)) * scale,
-    bottom: (edit.baseline - i * leadingScaled + 0.12 * edit.fontSize) * scale,
-    fontSize: edit.fontSize * scale,
-    text,
-  }));
+/** 把排好版的富文本行拆成绝对定位的预览片段 */
+export function editPreviewPieces(edit: IBlockEdit, scale: number): IPreviewPiece[] {
+  const out: IPreviewPiece[] = [];
+  edit.lines.forEach((line, lineIndex) => {
+    const baseline = edit.baseline - line.drop;
+    line.pieces.forEach((piece, pieceIndex) => {
+      if (!piece.text) return;
+      out.push({
+        key: `${lineIndex}-${pieceIndex}`,
+        left: (edit.x + piece.x) * scale,
+        bottom: (baseline + 0.12 * piece.size) * scale,
+        fontSize: piece.size * scale,
+        text: piece.text,
+        color: piece.color ?? edit.fg,
+        fontKey: piece.fontKey,
+        bold: piece.bold,
+        italic: piece.italic,
+        underline: piece.underline,
+      });
+    });
+  });
+  return out;
 }
 
 /** 预览叠层里用哪套 CSS 字体（尽量贴近导出时嵌入的字体） */
