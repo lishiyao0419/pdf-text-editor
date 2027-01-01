@@ -211,7 +211,7 @@ export default function PdfPageView({
     <div id={`pdf-page-${pageIndex}`} className="flex scroll-mt-6 flex-col items-center gap-1">
       <div
         ref={scopeRef}
-        className="relative bg-white shadow-[0_1px_2px_hsl(36_24%_12%_/_0.08),0_12px_28px_-12px_hsl(36_24%_12%_/_0.28)] ring-1 ring-foreground/10"
+        className="relative bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05),0_10px_30px_-12px_rgba(15,23,42,0.17),0_24px_60px_-28px_rgba(15,23,42,0.2)] ring-1 ring-slate-900/[0.06]"
         style={{ width: cssW, height: cssH }}
       >
         <canvas
@@ -221,7 +221,7 @@ export default function PdfPageView({
           style={{ width: cssW, height: cssH }}
         />
         {failed && (
-          <div className="absolute inset-0 flex items-center justify-center bg-card px-6 text-center text-sm text-muted-foreground">
+          <div className="glass-panel absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted-foreground">
             这一页暂时无法预览，已提取到的文字仍可编辑并导出。
           </div>
         )}
@@ -379,11 +379,11 @@ export default function PdfPageView({
             aria-label="点击页面上要加字的位置"
             title="点一下要加字的位置"
             onClick={handleInsertClick}
-            className="absolute inset-0 z-40 cursor-text bg-primary/[0.05] outline-none ring-2 ring-inset ring-primary/40 transition-colors hover:bg-primary/[0.09]"
+            className="absolute inset-0 z-40 cursor-text bg-primary/[0.045] outline-none ring-2 ring-inset ring-primary/35 transition-colors hover:bg-primary/[0.075]"
           />
         )}
       </div>
-      <div className="select-none pb-2 pt-2.5 font-serif text-xs tracking-[0.3em] text-muted-foreground">
+      <div className="select-none pb-2 pt-2.5 font-mono text-[10.5px] tracking-[0.2em] text-muted-foreground/65">
         — {pageIndex + 1} —
       </div>
     </div>

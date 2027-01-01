@@ -46,113 +46,137 @@ export default function TopBar({
   const hasFile = fileName !== null;
 
   return (
-    <header className="relative z-40 flex h-14 shrink-0 items-center gap-3 border-b bg-card px-3 sm:px-4">
+    <header className="relative z-40 flex h-14 shrink-0 items-center gap-3 border-b border-slate-200/75 bg-white/72 px-3 shadow-[0_1px_2px_rgba(15,23,42,0.035)] backdrop-blur-xl supports-[backdrop-filter]:bg-white/65 sm:px-4">
       <div className="flex shrink-0 items-center gap-2.5">
-        <span className="grid size-8 place-items-center rounded-[3px] bg-primary font-serif text-base font-bold text-primary-foreground shadow-sm">
+        <span className="grid size-8 place-items-center rounded-[10px] bg-primary text-[15px] font-semibold text-primary-foreground shadow-[0_1px_2px_rgba(15,23,42,0.14),0_6px_14px_-6px_hsl(6_68%_48%_/_0.55)] ring-1 ring-inset ring-white/20">
           校
         </span>
         <div className="leading-none">
-          <div className="font-serif text-[17px] font-bold tracking-wide text-foreground">
-            校稿台
-          </div>
-          <div className="mt-1 hidden text-[10px] tracking-[0.2em] text-muted-foreground sm:block">
+          <div className="text-[15px] font-semibold tracking-tight text-foreground">校稿台</div>
+          <div className="mt-1 hidden text-[9.5px] font-medium tracking-[0.16em] text-muted-foreground/80 sm:block">
             PDF 文字校改
           </div>
         </div>
       </div>
 
       {hasFile && (
-        <div className="ml-1 hidden min-w-0 items-center gap-2 border-l pl-3 md:flex">
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="max-w-[220px] truncate text-sm text-foreground" title={fileName ?? ''}>
+        <div className="ml-1.5 hidden min-w-0 items-center gap-2 rounded-xl border border-slate-200/70 bg-white/55 py-1 pl-1.5 pr-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] md:flex">
+          <span className="grid size-6 shrink-0 place-items-center rounded-lg bg-slate-900/[0.045] text-slate-500">
+            <FileText className="size-3.5" />
+          </span>
+          <span
+            className="max-w-[200px] truncate text-[12.5px] font-medium text-foreground"
+            title={fileName ?? ''}
+          >
             {fileName}
           </span>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground">{pageCount} 页</span>
-          <span className="shrink-0 text-muted-foreground/50">·</span>
-          <span className="shrink-0 font-mono text-xs text-primary">已改 {editCount} 处</span>
+          <span className="h-3.5 w-px bg-slate-200" aria-hidden />
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{pageCount} 页</span>
+          <span className="shrink-0 rounded-full bg-primary/[0.08] px-2 py-0.5 text-[11px] font-medium text-primary">
+            已改 {editCount} 处
+          </span>
         </div>
       )}
 
-      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         {hasFile && (
           <>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 shrink-0"
-              onClick={onUndo}
-              disabled={!canUndo}
-              title="撤销 (Ctrl+Z)"
-              aria-label="撤销"
-            >
-              <Undo2 className="size-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 shrink-0"
-              onClick={onRedo}
-              disabled={!canRedo}
-              title="重做 (Ctrl+Y)"
-              aria-label="重做"
-            >
-              <Redo2 className="size-4" />
-            </Button>
-            <span className="mx-0.5 hidden h-4 w-px bg-border sm:block" />
+            <div className="flex items-center gap-0.5 rounded-xl border border-slate-200/75 bg-white/55 p-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 rounded-[9px] text-slate-500 hover:bg-white hover:text-foreground hover:shadow-xs"
+                onClick={onUndo}
+                disabled={!canUndo}
+                title="撤销 (Ctrl+Z)"
+                aria-label="撤销"
+              >
+                <Undo2 className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0 rounded-[9px] text-slate-500 hover:bg-white hover:text-foreground hover:shadow-xs"
+                onClick={onRedo}
+                disabled={!canRedo}
+                title="重做 (Ctrl+Y)"
+                aria-label="重做"
+              >
+                <Redo2 className="size-4" />
+              </Button>
+            </div>
 
-            <Button
-              variant={insertMode ? 'default' : 'ghost'}
-              size="sm"
-              onClick={onToggleInsert}
-              title={insertMode ? '取消添加（Esc）' : '在页面上点一下要加字的位置，新增一段文字'}
-              aria-pressed={insertMode}
-              className="shrink-0"
-            >
-              <Plus className="size-3.5" />
-              <span className="hidden sm:inline">{insertMode ? '点页面落笔…' : '加文字'}</span>
-            </Button>
+            <span className="mx-0.5 hidden h-5 w-px bg-slate-200/90 sm:block" aria-hidden />
 
-            <Button variant="ghost" size="sm" onClick={onPickFile}>
-              <RefreshCw className="size-3.5" />
-              <span className="hidden sm:inline">换文件</span>
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant={insertMode ? 'default' : 'ghost'}
+                size="sm"
+                onClick={onToggleInsert}
+                title={insertMode ? '取消添加（Esc）' : '在页面上点一下要加字的位置，新增一段文字'}
+                aria-pressed={insertMode}
+                className={
+                  insertMode
+                    ? 'h-8 shrink-0 gap-1.5 rounded-[10px] px-2.5 text-[12.5px] shadow-sm'
+                    : 'h-8 shrink-0 gap-1.5 rounded-[10px] border-slate-200/75 bg-white/55 px-2.5 text-[12.5px] text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] hover:border-slate-300/80 hover:bg-white hover:text-foreground hover:shadow-xs'
+                }
+              >
+                <Plus className="size-3.5" />
+                <span className="hidden sm:inline">加文字</span>
+              </Button>
 
-            {editCount > 0 && (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="ghost" size="sm">
-                    <RotateCcw className="size-3.5" />
-                    <span className="hidden sm:inline">还原全部</span>
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>还原全部 {editCount} 处改动？</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      页面会回到导入时的原始文字；如果点错了，还可以按 Ctrl+Z 撤销这一步。
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>取消</AlertDialogCancel>
-                    <AlertDialogAction onClick={onRevertAll}>还原</AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            )}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onPickFile}
+                title="换一份 PDF"
+                className="h-8 shrink-0 gap-1.5 rounded-[10px] px-2.5 text-[12.5px] text-slate-600 hover:bg-white/80 hover:text-foreground hover:shadow-xs"
+              >
+                <RefreshCw className="size-3.5" />
+                <span className="hidden sm:inline">换文件</span>
+              </Button>
 
-            <Button
-              size="sm"
-              onClick={onExport}
-              disabled={exporting || editCount === 0}
-              className="px-3"
-            >
-              {exporting ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <Download className="size-3.5" />
+              {editCount > 0 && (
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 shrink-0 gap-1.5 rounded-[10px] px-2.5 text-[12.5px] text-slate-500 hover:bg-white/80 hover:text-foreground hover:shadow-xs"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span className="hidden lg:inline">还原全部</span>
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>还原全部 {editCount} 处改动？</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        页面会回到导入时的原始文字；如果点错了，还可以按 Ctrl+Z 撤销这一步。
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>取消</AlertDialogCancel>
+                      <AlertDialogAction onClick={onRevertAll}>还原</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               )}
-              导出 PDF
-            </Button>
+
+              <Button
+                size="sm"
+                onClick={onExport}
+                disabled={exporting || editCount === 0}
+                className="h-8 shrink-0 gap-1.5 rounded-[10px] px-3.5 text-[12.5px] shadow-[0_1px_2px_rgba(15,23,42,0.12),0_6px_16px_-8px_hsl(6_68%_48%_/_0.7)]"
+              >
+                {exporting ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Download className="size-3.5" />
+                )}
+                导出 PDF
+              </Button>
+            </div>
           </>
         )}
       </div>

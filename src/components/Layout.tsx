@@ -5,7 +5,7 @@ export const Layout = () => {
   return (
     <>
       <Outlet />
-      <Toaster />
+      <Toaster position="bottom-center" offset={20} mobileOffset={86} />
     </>
   );
 };

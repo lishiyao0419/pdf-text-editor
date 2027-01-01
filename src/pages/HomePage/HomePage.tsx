@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { ListChecks, Loader2, MousePointerClick, Plus } from 'lucide-react';
+import { FileUp, ListChecks, Loader2, MousePointerClick, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import EmptyState from '@/components/PdfWorkspace/EmptyState';
 import EditList from '@/components/PdfWorkspace/EditList';
@@ -613,106 +613,114 @@ export default function HomePage() {
       />
 
       <div className="flex min-h-0 flex-1">
-        <main ref={scrollRef} className="relative min-w-0 flex-1 overflow-y-auto">
-          {source ? (
-            <div className="proof-mat flex min-h-full flex-col items-center gap-6 px-3 py-6 sm:px-8 sm:py-8">
-              {/* 高度固定的提示槽：切到格式工具条时页面不跳动，光标才能落在刚刚点中的字上 */}
-              <div className="sticky top-0 z-40 flex h-12 w-full shrink-0 items-center justify-center">
-                {editorActive ? (
-                  <FormatBar
-                    state={formatState}
-                    onToggle={handleToggleFormat}
-                    onColor={handleFormatColor}
-                    onStepSize={handleStepSize}
-                    hint={
-                      pendingInsert
-                        ? 'Enter 换行 · 点空白处完成 · Esc 取消'
-                        : '拖选文字可加粗 / 斜体 / 下划线 · Enter 完成 · Esc 取消'
-                    }
-                  />
-                ) : insertMode ? (
-                  <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-full border border-primary/50 bg-card px-3.5 py-1 text-center text-xs text-primary shadow-xs">
-                    <span className="inline-flex items-center gap-1.5 font-medium">
-                      <Plus className="size-3.5 shrink-0" />
-                      在页面上点一下要加字的位置，输入后点空白处完成 · Esc 取消
-                    </span>
-                    <label className="inline-flex items-center gap-1 text-muted-foreground">
-                      字号
-                      <select
-                        value={insertSize}
-                        onChange={(event) => setInsertSize(Number(event.target.value))}
-                        className="h-6 rounded-[3px] border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-                        aria-label="新增文字的字号"
-                      >
-                        {INSERT_SIZES.map((item) => (
-                          <option key={item.pt} value={item.pt}>
-                            {item.label}（{item.pt}pt）
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 rounded-full border bg-card/90 px-3.5 py-1 text-center text-xs text-muted-foreground shadow-xs">
-                    <MousePointerClick className="size-3.5 shrink-0 text-primary" />
-                    点进文字定位光标，拖选后可加粗 / 改字号字色 · Enter 完成 · 想另加一段点「加文字」
-                  </div>
-                )}
-              </div>
-              {source.pageSizes.map((size, index) => (
-                <PdfPageView
-                  key={`${source.name}-${index}`}
-                  doc={source.doc}
-                  pageIndex={index}
-                  pageSize={size}
-                  availableWidth={pageAvailable}
-                  dpr={dpr}
-                  blocks={blocksByPage[index]}
-                  inkByLine={inkByLine}
-                  edits={edits}
-                  editing={editing}
-                  insertMode={insertMode}
-                  insertSize={insertSize}
-                  pendingInsert={pendingInsert}
-                  onBlocks={handleBlocks}
-                  onInk={handleInk}
-                  onSelectBlock={handleSelectBlock}
-                  onCancelEdit={handleCancelEdit}
-                  onApplyEdit={handleApplyEdit}
-                  onInsertPoint={handleInsertPoint}
-                  onSelectInsert={handleSelectInsert}
-                  onCommitInsert={handleCommitInsert}
-                  onCancelInsert={handleCancelInsert}
+        <div className="proof-mat relative flex min-w-0 flex-1 flex-col">
+          {/* 高度固定的提示槽：放在滚动区外，切到格式工具条时页面不跳动，滚动时也始终可见 */}
+          {source && (
+            <div className="flex h-12 w-full shrink-0 items-center justify-center px-3 sm:px-8">
+              {editorActive ? (
+                <FormatBar
+                  state={formatState}
+                  onToggle={handleToggleFormat}
+                  onColor={handleFormatColor}
+                  onStepSize={handleStepSize}
+                  hint={
+                    pendingInsert
+                      ? 'Enter 换行 · 点空白处完成 · Esc 取消'
+                      : '拖选文字可加粗 / 斜体 / 下划线 · Enter 完成 · Esc 取消'
+                  }
                 />
-              ))}
-              <div className="h-4 shrink-0" />
+              ) : insertMode ? (
+                <div className="glass-pill flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-2xl px-3.5 py-1.5 text-center text-xs text-slate-700">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-primary">
+                    <Plus className="size-3.5 shrink-0" />
+                    在页面上点一下要加字的位置，输入后点空白处完成 · Esc 取消
+                  </span>
+                  <span className="hidden h-3.5 w-px bg-slate-200 sm:block" aria-hidden />
+                  <label className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                    字号
+                    <select
+                      value={insertSize}
+                      onChange={(event) => setInsertSize(Number(event.target.value))}
+                      className="h-6 rounded-lg border border-slate-200/85 bg-white/85 px-1.5 text-[11px] text-slate-700 outline-none transition-shadow focus-visible:border-primary/40 focus-visible:ring-2 focus-visible:ring-primary/25"
+                      aria-label="新增文字的字号"
+                    >
+                      {INSERT_SIZES.map((item) => (
+                        <option key={item.pt} value={item.pt}>
+                          {item.label}（{item.pt}pt）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              ) : (
+                <div className="glass-pill flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-center text-[11.5px] text-slate-600">
+                  <MousePointerClick className="size-3.5 shrink-0 text-primary" />
+                  点进文字定位光标，拖选后可加粗 / 改字号字色 · Enter 完成 · 想另加一段点「加文字」
+                </div>
+              )}
             </div>
-          ) : (
-            <EmptyState loading={loading} dragging={dragging} onPick={pickFile} />
           )}
-
-          {loading && source && (
-            <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/70">
-              <div className="flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm shadow-md">
-                <Loader2 className="size-4 animate-spin text-primary" />
-                正在打开 PDF…
+          <main ref={scrollRef} className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
+            {source ? (
+              <div className="flex min-h-full flex-col items-center gap-5 px-3 pb-6 pt-4 sm:px-8 sm:pb-8 sm:pt-5">
+                {source.pageSizes.map((size, index) => (
+                  <PdfPageView
+                    key={`${source.name}-${index}`}
+                    doc={source.doc}
+                    pageIndex={index}
+                    pageSize={size}
+                    availableWidth={pageAvailable}
+                    dpr={dpr}
+                    blocks={blocksByPage[index]}
+                    inkByLine={inkByLine}
+                    edits={edits}
+                    editing={editing}
+                    insertMode={insertMode}
+                    insertSize={insertSize}
+                    pendingInsert={pendingInsert}
+                    onBlocks={handleBlocks}
+                    onInk={handleInk}
+                    onSelectBlock={handleSelectBlock}
+                    onCancelEdit={handleCancelEdit}
+                    onApplyEdit={handleApplyEdit}
+                    onInsertPoint={handleInsertPoint}
+                    onSelectInsert={handleSelectInsert}
+                    onCommitInsert={handleCommitInsert}
+                    onCancelInsert={handleCancelInsert}
+                  />
+                ))}
+                <div className="h-4 shrink-0" />
               </div>
-            </div>
-          )}
-        </main>
+            ) : (
+              <EmptyState loading={loading} dragging={dragging} onPick={pickFile} />
+            )}
+
+            {loading && source && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-900/[0.08] backdrop-blur-[2px]">
+                <div className="glass-panel flex items-center gap-2.5 rounded-2xl px-5 py-3 text-[13px] font-medium text-slate-700">
+                  <Loader2 className="size-4 animate-spin text-primary" />
+                  正在打开 PDF…
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
 
         {source && (
-          <aside className="hidden w-[300px] shrink-0 flex-col border-l bg-card md:flex">
-            <div className="flex items-center justify-between border-b px-4 py-3">
-              <h2 className="font-serif text-sm font-bold tracking-wide text-foreground">
-                改动清单
-              </h2>
-              <span className="font-mono text-xs text-muted-foreground">{editList.length} 处</span>
+          <aside className="hidden w-[312px] shrink-0 flex-col border-l border-slate-200/70 bg-white/58 backdrop-blur-xl supports-[backdrop-filter]:bg-white/52 md:flex">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200/70 px-4 py-3.5">
+              <div className="min-w-0">
+                <h2 className="text-[13px] font-semibold tracking-tight text-slate-800">改动清单</h2>
+                <p className="mt-0.5 text-[10.5px] text-muted-foreground/85">点一条可跳到对应页</p>
+              </div>
+              <span className="shrink-0 rounded-full border border-slate-200/80 bg-white/75 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]">
+                {editList.length} 处
+              </span>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <EditList edits={editList} onRevert={handleRevert} onJump={jumpToPage} />
             </div>
-            <div className="border-t px-4 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+            <div className="border-t border-slate-200/70 bg-white/35 px-4 py-3 text-[10.5px] leading-relaxed text-muted-foreground/85">
               改动保留在当前页面里，Ctrl+Z 可撤销，导出前请不要关闭或刷新标签页。
             </div>
           </aside>
@@ -720,8 +728,9 @@ export default function HomePage() {
       </div>
 
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-primary/10">
-          <div className="rounded-md border border-primary bg-card px-4 py-2 text-sm text-primary shadow-md">
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-slate-900/[0.07] backdrop-blur-[3px]">
+          <div className="glass-panel flex items-center gap-2.5 rounded-2xl px-5 py-3 text-sm font-medium text-primary">
+            <FileUp className="size-4" />
             松开鼠标打开这份 PDF
           </div>
         </div>
@@ -732,15 +741,15 @@ export default function HomePage() {
           <SheetTrigger asChild>
             <button
               type="button"
-              className="fixed bottom-5 right-4 z-40 inline-flex h-10 items-center gap-1.5 rounded-full border border-primary-border bg-primary px-4 text-sm font-medium text-primary-foreground shadow-lg md:hidden"
+              className="fixed bottom-5 right-4 z-40 inline-flex h-10 items-center gap-1.5 rounded-2xl border border-white/25 bg-primary/[0.94] px-4 text-[13px] font-medium text-primary-foreground shadow-[0_2px_4px_rgba(15,23,42,0.12),0_12px_26px_-10px_hsl(6_68%_48%_/_0.65)] backdrop-blur-md md:hidden"
             >
               <ListChecks className="size-4" />
               改动 {editList.length}
             </button>
           </SheetTrigger>
-          <SheetContent side="right" className="flex w-[86vw] max-w-sm flex-col gap-0 p-0">
-            <SheetHeader className="border-b px-4 py-4">
-              <SheetTitle className="font-serif text-base">改动清单</SheetTitle>
+          <SheetContent side="right" className="flex w-[86vw] max-w-sm flex-col gap-0 border-slate-200/75 bg-white/88 p-0 backdrop-blur-xl">
+            <SheetHeader className="border-b border-slate-200/70 px-4 py-4">
+              <SheetTitle className="text-[15px] font-semibold tracking-tight">改动清单</SheetTitle>
               <SheetDescription className="text-xs">
                 共 {editList.length} 处，点一条可跳到对应页。
               </SheetDescription>

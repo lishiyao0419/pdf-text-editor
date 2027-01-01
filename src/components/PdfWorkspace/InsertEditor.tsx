@@ -119,7 +119,8 @@ export default function InsertEditor({
 
   return (
     <div className="pointer-events-none absolute z-50 select-none" style={{ left, top }}>
-      <span className="mb-1 inline-block whitespace-nowrap rounded-[2px] bg-primary px-1.5 py-0.5 text-[10px] font-medium leading-none tracking-wide text-primary-foreground shadow-sm">
+      <span className="mb-1.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-slate-900/90 px-2.5 py-1 text-[10px] font-medium leading-none tracking-wide text-white shadow-[0_2px_8px_rgba(15,23,42,0.18)] backdrop-blur-sm">
+        <span className="size-1.5 rounded-full bg-primary" />
         新增文字 · Enter 换行 · 点空白处完成 · Esc 取消
       </span>
       <div
@@ -139,7 +140,7 @@ export default function InsertEditor({
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         onDrop={(event) => event.preventDefault()}
-        className="pointer-events-auto cursor-text rounded-[2px] outline-none ring-2 ring-primary/60"
+        className="pointer-events-auto cursor-text rounded-md outline-none ring-2 ring-primary/45 shadow-[0_0_0_1px_rgba(255,255,255,0.85),0_8px_24px_-10px_rgba(15,23,42,0.25)]"
         style={{
           width: boxWidth,
           minHeight: lineHeight,
