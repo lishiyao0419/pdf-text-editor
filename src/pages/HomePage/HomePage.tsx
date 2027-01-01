@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/sheet';
 import { openPdfTask } from '@/lib/pdf-document';
 import { buildEditedPdf } from '@/lib/pdf-export';
+import { getMeasureFont } from '@/lib/pdf-fonts';
 import { normalizeParagraphText } from '@/lib/paragraph-layout';
 import {
   activeEditor,
@@ -111,6 +112,13 @@ export default function HomePage() {
   const insertSeq = useRef(0);
 
   const edits = editState.current;
+
+  // 一进页面就在后台把量宽字体（含中文字体）准备好，第一次改字不用等字体下载
+  useEffect(() => {
+    void getMeasureFont('embed').catch(() => {
+      // 失败也不影响打开 PDF，等真正排版时会再试
+    });
+  }, []);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -616,8 +624,9 @@ export default function HomePage() {
         <main ref={scrollRef} className="relative min-w-0 flex-1 overflow-y-auto">
           {source ? (
             <div className="proof-mat flex min-h-full flex-col items-center gap-6 px-3 py-6 sm:px-8 sm:py-8">
-              {editorActive ? (
-                <div className="sticky top-2 z-40 flex w-full self-stretch justify-center">
+              {/* 高度固定的提示槽：切到格式工具条时页面不跳动，光标才能落在刚刚点中的字上 */}
+              <div className="sticky top-0 z-40 flex h-12 w-full shrink-0 items-center justify-center">
+                {editorActive ? (
                   <FormatBar
                     state={formatState}
                     onToggle={handleToggleFormat}
@@ -629,35 +638,35 @@ export default function HomePage() {
                         : '拖选文字可加粗 / 斜体 / 下划线 · Enter 完成 · Esc 取消'
                     }
                   />
-                </div>
-              ) : insertMode ? (
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-full border border-primary/50 bg-card px-3.5 py-1 text-center text-xs text-primary shadow-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    <Plus className="size-3.5 shrink-0" />
-                    在页面上点一下要加字的位置，输入后点空白处完成 · Esc 取消
-                  </span>
-                  <label className="inline-flex items-center gap-1 text-muted-foreground">
-                    字号
-                    <select
-                      value={insertSize}
-                      onChange={(event) => setInsertSize(Number(event.target.value))}
-                      className="h-6 rounded-[3px] border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-                      aria-label="新增文字的字号"
-                    >
-                      {INSERT_SIZES.map((item) => (
-                        <option key={item.pt} value={item.pt}>
-                          {item.label}（{item.pt}pt）
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 rounded-full border bg-card/90 px-3.5 py-1 text-center text-xs text-muted-foreground shadow-xs">
-                  <MousePointerClick className="size-3.5 shrink-0 text-primary" />
-                  点进文字定位光标，拖选后可加粗 / 改字号字色 · Enter 完成 · 想另加一段点「加文字」
-                </div>
-              )}
+                ) : insertMode ? (
+                  <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-full border border-primary/50 bg-card px-3.5 py-1 text-center text-xs text-primary shadow-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <Plus className="size-3.5 shrink-0" />
+                      在页面上点一下要加字的位置，输入后点空白处完成 · Esc 取消
+                    </span>
+                    <label className="inline-flex items-center gap-1 text-muted-foreground">
+                      字号
+                      <select
+                        value={insertSize}
+                        onChange={(event) => setInsertSize(Number(event.target.value))}
+                        className="h-6 rounded-[3px] border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+                        aria-label="新增文字的字号"
+                      >
+                        {INSERT_SIZES.map((item) => (
+                          <option key={item.pt} value={item.pt}>
+                            {item.label}（{item.pt}pt）
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 rounded-full border bg-card/90 px-3.5 py-1 text-center text-xs text-muted-foreground shadow-xs">
+                    <MousePointerClick className="size-3.5 shrink-0 text-primary" />
+                    点进文字定位光标，拖选后可加粗 / 改字号字色 · Enter 完成 · 想另加一段点「加文字」
+                  </div>
+                )}
+              </div>
               {source.pageSizes.map((size, index) => (
                 <PdfPageView
                   key={`${source.name}-${index}`}

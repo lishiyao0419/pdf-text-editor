@@ -30,16 +30,28 @@ function placeCaret(el: HTMLElement, point: { x: number; y: number } | null, cli
       caretRangeFromPoint?: (x: number, y: number) => Range | null;
       caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
     };
-    let range: Range | null = null;
-    if (typeof doc.caretRangeFromPoint === 'function') {
-      range = doc.caretRangeFromPoint(point.x, point.y);
-    } else if (typeof doc.caretPositionFromPoint === 'function') {
-      const pos = doc.caretPositionFromPoint(point.x, point.y);
-      if (pos && el.contains(pos.offsetNode)) {
-        range = document.createRange();
-        range.setStart(pos.offsetNode, pos.offset);
-        range.collapse(true);
+    const tryCaret = (x: number, y: number): Range | null => {
+      if (typeof doc.caretRangeFromPoint === 'function') {
+        return doc.caretRangeFromPoint(x, y);
       }
+      if (typeof doc.caretPositionFromPoint === 'function') {
+        const pos = doc.caretPositionFromPoint(x, y);
+        if (pos && el.contains(pos.offsetNode)) {
+          const r = document.createRange();
+          r.setStart(pos.offsetNode, pos.offset);
+          r.collapse(true);
+          return r;
+        }
+      }
+      return null;
+    };
+    let range = tryCaret(point.x, point.y);
+    if (!range || !el.contains(range.startContainer)) {
+      // 点在行边缘或滚动瞬间可能差几个像素：把坐标夹进编辑框内部再试一次
+      const rect = el.getBoundingClientRect();
+      const cx = Math.min(Math.max(point.x, rect.left + 1), rect.right - 1);
+      const cy = Math.min(Math.max(point.y, rect.top + 2), rect.bottom - 2);
+      range = tryCaret(cx, cy);
     }
     if (range && el.contains(range.startContainer)) {
       selection.removeAllRanges();
