@@ -1,65 +1,120 @@
-import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFPage, type RGB } from 'pdf-lib';
-import { loadNotoFontBytes } from './asset-url';
-import { pdfFontkit } from './pdf-fontkit';
-import { standardFontName } from './pdf-fonts';
-import type { FontKey, IBlockEdit, ILaidLine, ILaidPiece, Rgb255 } from './pdf-types';
+import { PDFDocument, rgb, type PDFPage, type RGB } from 'pdf-lib';
+import { canvasFontSpec, rgbCss, warmCanvasFonts } from './text-font';
+import type { IBlockEdit, ILaidPiece, Rgb255 } from './pdf-types';
 
 // EXPORTS: buildEditedPdf
-
-const FAUX_SKEW = 12;
 
 function toPdfColor(c: Rgb255): RGB {
   return rgb(c[0] / 255, c[1] / 255, c[2] / 255);
 }
 
 /**
- * 在原 PDF 上叠加改动：改写过的段落先用采样到的底色盖住原文行，再绘入重排后的富文本；
- * 新增文字直接绘入。文档其余内容（图片、矢量、其他文字）原样保留。
- * 粗体 / 斜体：拉丁文字用 PDF 内置的粗体 / 斜体字形；中文字体没有粗斜体，用偏移重绘做仿粗、用倾斜矩阵做仿斜。
+ * 把一页上所有改动过的文字画成一张透明底高清图（按页面坐标 1:1，2~4 倍分辨率）。
+ * 和界面预览用同一套 CSS 字体渲染，粗体 / 斜体 / 下划线 / 颜色 / 字号都与预览一致；
+ * 不需要额外下载 17MB 中文字体，导出快且不受网络影响。
+ */
+async function renderPageOverlay(
+  pageWidth: number,
+  pageHeight: number,
+  edits: IBlockEdit[],
+): Promise<Uint8Array> {
+  const maxDim = Math.max(pageWidth, pageHeight, 1);
+  const scale = Math.max(1, Math.min(4, 12000 / maxDim));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.ceil(pageWidth * scale));
+  canvas.height = Math.max(1, Math.ceil(pageHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法创建导出画布');
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+
+  for (const edit of edits) {
+    for (const line of edit.lines) {
+      const baseline = edit.baseline - line.drop;
+      const y = pageHeight - baseline;
+      for (const piece of line.pieces) {
+        if (!piece.text) continue;
+        drawPieceOnCanvas(ctx, edit, piece, y);
+      }
+    }
+  }
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => {
+      if (b) resolve(b);
+      else reject(new Error('导出图片生成失败'));
+    }, 'image/png');
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+function drawPieceOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  edit: IBlockEdit,
+  piece: ILaidPiece,
+  baselineY: number,
+): void {
+  const x = edit.x + piece.x;
+  const color = rgbCss(piece.color ?? edit.fg);
+  ctx.font = canvasFontSpec(piece.fontKey, piece.bold, piece.italic, piece.size);
+  ctx.fillStyle = color;
+  ctx.fillText(piece.text, x, baselineY);
+
+  if (piece.underline) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(piece.size * 0.06, 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x, baselineY + piece.size * 0.13);
+    ctx.lineTo(x + piece.width, baselineY + piece.size * 0.13);
+    ctx.stroke();
+  }
+}
+
+/**
+ * 在原 PDF 上叠加改动：改写过的段落先用采样到的底色盖住原文行，再把重排后的富文本
+ * 以透明底高清图叠回去；新增文字直接叠入。文档其余内容（图片、矢量、其他文字）原样保留。
  */
 export async function buildEditedPdf(
   sourceBytes: Uint8Array,
   edits: IBlockEdit[],
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.load(sourceBytes, { updateMetadata: false });
-  pdfDoc.registerFontkit(pdfFontkit);
   const pages = pdfDoc.getPages();
-  const fontCache = new Map<string, PDFFont>();
-  let notoBytes: ArrayBuffer | null = null;
 
-  const getFont = async (key: FontKey, bold: boolean, italic: boolean): Promise<PDFFont> => {
-    const cacheKey = key === 'embed' ? 'embed' : `${key}|${bold ? 1 : 0}|${italic ? 1 : 0}`;
-    const cached = fontCache.get(cacheKey);
-    if (cached) return cached;
-    let font: PDFFont;
-    if (key === 'embed') {
-      if (!notoBytes) notoBytes = await loadNotoFontBytes();
-      font = await pdfDoc.embedFont(notoBytes, { subset: true });
-    } else {
-      font = await pdfDoc.embedFont(standardFontName(key, bold, italic) as StandardFonts);
-    }
-    fontCache.set(cacheKey, font);
-    return font;
-  };
-
-  const ordered = [...edits].sort(
-    (a, b) => a.pageIndex - b.pageIndex || b.baseline - a.baseline,
+  // 等页面里正在渲染的网页字体就绪，再按同一套字体把改动画到画布上
+  await warmCanvasFonts(
+    edits.flatMap((edit) =>
+      edit.lines.flatMap((line) =>
+        line.pieces
+          .filter((p) => p.text)
+          .map((p) => ({
+            kind: p.fontKey,
+            bold: p.bold,
+            italic: p.italic,
+            text: p.text,
+          })),
+      ),
+    ),
+    3000,
   );
 
-  const drawLine = async (page: PDFPage, edit: IBlockEdit, line: ILaidLine) => {
-    const baseline = edit.baseline - line.drop;
-    for (const piece of line.pieces) {
-      if (!piece.text) continue;
-      await drawPiece(page, edit, piece, baseline, getFont);
-    }
-  };
+  const byPage = new Map<number, IBlockEdit[]>();
+  for (const edit of edits) {
+    const list = byPage.get(edit.pageIndex);
+    if (list) list.push(edit);
+    else byPage.set(edit.pageIndex, [edit]);
+  }
 
-  for (const edit of ordered) {
-    const page = pages[edit.pageIndex];
-    if (!page) continue;
+  const pageIndexes = [...byPage.keys()].sort((a, b) => a - b);
+  for (const pageIndex of pageIndexes) {
+    const page: PDFPage | undefined = pages[pageIndex];
+    const pageEdits = byPage.get(pageIndex);
+    if (!page || !pageEdits) continue;
 
     // 原段落的每一行各盖一个色块，避免碰到上下相邻段落的字形；新增文字无需遮盖
-    if (edit.kind !== 'insert') {
+    for (const edit of pageEdits) {
+      if (edit.kind === 'insert') continue;
       for (let i = 0; i < edit.lineCount; i += 1) {
         const baseline = edit.baseline - i * edit.leading;
         page.drawRectangle({
@@ -72,50 +127,14 @@ export async function buildEditedPdf(
       }
     }
 
-    if (!edit.text) continue;
-    for (const line of edit.lines) {
-      await drawLine(page, edit, line);
-    }
+    const hasText = pageEdits.some((edit) => edit.lines.some((line) => line.pieces.some((p) => p.text)));
+    if (!hasText) continue;
+
+    const { width, height } = page.getSize();
+    const pngBytes = await renderPageOverlay(width, height, pageEdits);
+    const image = await pdfDoc.embedPng(pngBytes);
+    page.drawImage(image, { x: 0, y: 0, width, height });
   }
 
   return pdfDoc.save();
-}
-
-async function drawPiece(
-  page: PDFPage,
-  edit: IBlockEdit,
-  piece: ILaidPiece,
-  baseline: number,
-  getFont: (key: FontKey, bold: boolean, italic: boolean) => Promise<PDFFont>,
-): Promise<void> {
-  const font = await getFont(piece.fontKey, piece.bold, piece.italic);
-  const color = toPdfColor(piece.color ?? edit.fg);
-  const x = edit.x + piece.x;
-  const isEmbed = piece.fontKey === 'embed';
-  const skew = isEmbed && piece.italic ? degrees(FAUX_SKEW) : undefined;
-
-  const drawAt = (dx: number) => {
-    page.drawText(piece.text, {
-      x: x + dx,
-      y: baseline,
-      size: piece.size,
-      font,
-      color,
-      ...(skew !== undefined ? { ySkew: skew } : {}),
-    });
-  };
-
-  drawAt(0);
-  // 中文字体没有真正的粗体字重：同一行再错开一点点重绘一次，视觉上就是加粗
-  if (isEmbed && piece.bold) drawAt(Math.max(piece.size * 0.04, 0.25));
-
-  if (piece.underline) {
-    const y = baseline - piece.size * 0.13;
-    page.drawLine({
-      start: { x, y },
-      end: { x: x + piece.width, y },
-      thickness: Math.max(piece.size * 0.06, 0.5),
-      color,
-    });
-  }
 }

@@ -16,7 +16,6 @@ import {
 } from '@/components/ui/sheet';
 import { openPdfTask } from '@/lib/pdf-document';
 import { buildEditedPdf } from '@/lib/pdf-export';
-import { getMeasureFont } from '@/lib/pdf-fonts';
 import { normalizeParagraphText } from '@/lib/paragraph-layout';
 import {
   activeEditor,
@@ -112,13 +111,6 @@ export default function HomePage() {
   const insertSeq = useRef(0);
 
   const edits = editState.current;
-
-  // 一进页面就在后台把量宽字体（含中文字体）准备好，第一次改字不用等字体下载
-  useEffect(() => {
-    void getMeasureFont('embed').catch(() => {
-      // 失败也不影响打开 PDF，等真正排版时会再试
-    });
-  }, []);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -257,7 +249,7 @@ export default function HomePage() {
           allowedLines: block.lineCount,
         });
       } catch {
-        toast.error('字体没加载出来，这段文字暂时写不进去');
+        toast.error('这段文字排版失败了，请再试一次');
         return;
       }
       if (token !== docTokenRef.current) return;
@@ -347,7 +339,7 @@ export default function HomePage() {
           leadingRatio: INSERT_LEADING,
         });
       } catch {
-        toast.error('字体没加载出来，这段文字暂时写不进去');
+        toast.error('这段文字排版失败了，请再试一次');
         return;
       }
       if (token !== docTokenRef.current) return;

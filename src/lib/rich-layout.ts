@@ -1,4 +1,4 @@
-import { getMeasureFont, pickFontKey } from './pdf-fonts';
+import { measureCanvasText, pickFontKey, warmCanvasFonts } from './text-font';
 import type { BaseFontKind, FontKey, ILaidLine, ILaidPiece, IRun, Rgb255 } from './pdf-types';
 
 // EXPORTS: normalizeRuns, runsToPlain, runsHaveStyles, layoutRichRuns
@@ -193,43 +193,32 @@ export async function layoutRichRuns(
     tokenizeParagraph(para, baseKind, paraIndex),
   );
 
-  // 预取所有用到的字体对象，之后量宽全同步进行
-  const fontMap = new Map<string, Awaited<ReturnType<typeof getMeasureFont>>>();
-  const fontKeyOf = (style: ITokenStyle) => `${style.fontKey}|${style.bold ? 1 : 0}|${style.italic ? 1 : 0}`;
-  for (const tokens of paraTokens) {
-    for (const tok of tokens) {
-      const key = fontKeyOf(tok.style);
-      if (!fontMap.has(key)) fontMap.set(key, await getMeasureFont(tok.style.fontKey, tok.style.bold, tok.style.italic));
-    }
-  }
+  // 先把用到的网页字体分片加载好（来自快速 CDN 的分片，不用下载整份 17MB 字体）
+  await warmCanvasFonts(
+    paraTokens.flatMap((tokens) =>
+      tokens.map((tok) => ({
+        kind: tok.style.fontKey,
+        bold: tok.style.bold,
+        italic: tok.style.italic,
+        text: tok.text,
+      })),
+    ),
+  );
 
   const measureText = (text: string, style: Pick<ITokenStyle, 'fontKey' | 'bold' | 'italic'>, size: number): number => {
     if (!text) return 0;
-    const font = fontMap.get(`${style.fontKey}|${style.bold ? 1 : 0}|${style.italic ? 1 : 0}`);
-    if (!font) return text.length * size * 0.6;
-    try {
-      return font.widthOfTextAtSize(text, size);
-    } catch {
-      return text.length * size * 0.6;
-    }
+    return measureCanvasText(text, style.fontKey, style.bold, style.italic, size);
   };
 
   /**
    * 量一个 token 的宽度：用「整行前缀宽度之差」，而不是把汉字一个个拆开单独量。
-   * 中文字体里相邻汉字 / 标点之间有字距调整（标点挤压），逐字相加会把整段量宽，
-   * 导致原文本来刚好一行、重新排版却挤出一行。
+   * 这样保留了相邻汉字 / 标点之间的字距调整，原文刚好一行时重排不会莫名多出一行。
    */
   const measureToken = (tok: IToken, size: number): number => {
-    const font = fontMap.get(`${tok.style.fontKey}|${tok.style.bold ? 1 : 0}|${tok.style.italic ? 1 : 0}`);
-    if (!font) return tok.text.length * size * 0.6;
-    try {
-      const runText = runs[tok.paraIndex][tok.runIndex].text;
-      const endW = font.widthOfTextAtSize(runText.slice(0, tok.end), size);
-      const startW = tok.start > 0 ? font.widthOfTextAtSize(runText.slice(0, tok.start), size) : 0;
-      return endW - startW;
-    } catch {
-      return tok.text.length * size * 0.6;
-    }
+    const runText = runs[tok.paraIndex][tok.runIndex].text;
+    const endW = measureText(runText.slice(0, tok.end), tok.style, size);
+    const startW = tok.start > 0 ? measureText(runText.slice(0, tok.start), tok.style, size) : 0;
+    return endW - startW;
   };
 
   const layoutAt = (factor: number) => {

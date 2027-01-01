@@ -1,4 +1,5 @@
 import type { FontKey, IBlockEdit, ITextBlock, Rgb255 } from './pdf-types';
+import { canvasFontFamily } from './text-font';
 
 // EXPORTS: IBoxPx, IPreviewPiece, blockBoxPx, editCoverRects, editPreviewPieces, fontFamilyFor
 
@@ -77,13 +78,7 @@ export function editPreviewPieces(edit: IBlockEdit, scale: number): IPreviewPiec
   return out;
 }
 
-/** 预览叠层里用哪套 CSS 字体（尽量贴近导出时嵌入的字体） */
+/** 预览叠层里用哪套 CSS 字体（和量宽、导出保持同一套字体） */
 export function fontFamilyFor(kind: FontKey): string {
-  if (kind === 'serif') {
-    return "'Noto Serif SC', 'Songti SC', SimSun, 'Times New Roman', serif";
-  }
-  if (kind === 'mono') {
-    return "Consolas, 'Courier New', Courier, monospace";
-  }
-  return "'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif";
+  return canvasFontFamily(kind);
 }
