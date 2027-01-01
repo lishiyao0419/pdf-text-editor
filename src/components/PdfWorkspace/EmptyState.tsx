@@ -60,8 +60,12 @@ export default function EmptyState({ loading, dragging, onPick }: EmptyStateProp
                 title={`下载 Windows 桌面版（${DESKTOP_DOWNLOAD_FILE}）`}
               >
                 <MonitorDown className="size-4 text-primary" />
-                下载 Windows 桌面版
-                <span className="text-[11px] font-normal text-muted-foreground">.exe</span>
+                <span className="inline-flex items-center gap-1.5">
+                  下载 Windows 桌面版
+                  <span className="rounded-md bg-slate-900/[0.055] px-1.5 py-0.5 text-[10px] font-medium leading-none tracking-wide text-muted-foreground">
+                    .exe
+                  </span>
+                </span>
               </a>
             </Button>
           )}

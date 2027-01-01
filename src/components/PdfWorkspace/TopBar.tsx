@@ -80,7 +80,7 @@ export default function TopBar({
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
-        {DESKTOP_DOWNLOAD_URL && (
+        {hasFile && DESKTOP_DOWNLOAD_URL && (
           <Button
             asChild
             variant="ghost"
