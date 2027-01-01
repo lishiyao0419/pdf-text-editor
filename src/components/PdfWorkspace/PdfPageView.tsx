@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import BlockEditor from './BlockEditor';
-import InsertEditor from './InsertEditor';
 import { extractPageLines, type ITextContentLike } from '@/lib/extract-lines';
 import { groupLinesIntoBlocks } from '@/lib/group-blocks';
 import {
@@ -21,7 +20,6 @@ import type {
   IBlockEdit,
   ILineInk,
   IPageSize,
-  IPendingInsert,
   IRun,
   ISourceFont,
   ITextBlock,
@@ -39,19 +37,12 @@ interface PdfPageViewProps {
   inkByLine: Record<string, ILineInk>;
   edits: Record<string, IBlockEdit>;
   editing: { blockId: string; point: { x: number; y: number } | null; clickCount: number } | null;
-  insertMode: boolean;
-  insertSize: number;
-  pendingInsert: IPendingInsert | null;
   onBlocks: (pageIndex: number, blocks: ITextBlock[]) => void;
   onFonts: (fonts: Record<string, ISourceFont>) => void;
   onInk: (pageIndex: number, samples: Record<string, ILineInk>) => void;
   onSelectBlock: (blockId: string, point: { x: number; y: number }, clickCount: number) => void;
   onCancelEdit: () => void;
   onApplyEdit: (block: ITextBlock, runs: IRun[][], text: string) => Promise<void>;
-  onInsertPoint: (pageIndex: number, x: number, baseline: number, width: number) => void;
-  onSelectInsert: (blockId: string, point: { x: number; y: number }, clickCount: number) => void;
-  onCommitInsert: (runs: IRun[][], text: string) => Promise<void>;
-  onCancelInsert: () => void;
 }
 
 const FALLBACK_BG: [number, number, number] = [255, 255, 255];
@@ -94,19 +85,12 @@ export default function PdfPageView({
   inkByLine,
   edits,
   editing,
-  insertMode,
-  insertSize,
-  pendingInsert,
   onBlocks,
   onFonts,
   onInk,
   onSelectBlock,
   onCancelEdit,
   onApplyEdit,
-  onInsertPoint,
-  onSelectInsert,
-  onCommitInsert,
-  onCancelInsert,
 }: PdfPageViewProps) {
   const scopeRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -264,27 +248,6 @@ export default function PdfPageView({
     };
   }, [doc, pageIndex, pageSize.width, pageSize.height, scale, cssH, dpr, visible, blocks, onFonts, onInk]);
 
-  const insertEdits = Object.values(edits).filter(
-    (edit) => edit.kind === 'insert' && edit.pageIndex === pageIndex,
-  );
-  const pendingHere =
-    pendingInsert && pendingInsert.pageIndex === pageIndex ? pendingInsert : null;
-  const overlayActive = insertMode && !pendingHere;
-
-  const handleInsertClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const pxPt = (event.clientX - rect.left) / scale;
-    const pyPt = (event.clientY - rect.top) / scale;
-    const xPt = Math.min(Math.max(pxPt, 0), Math.max(pageSize.width - insertSize * 2, 0));
-    const baselinePt = Math.min(
-      Math.max(pageSize.height - pyPt - insertSize * 0.22, insertSize),
-      pageSize.height - insertSize * 0.3,
-    );
-    const rightGap = Math.min(Math.max(xPt, 24), Math.max(pageSize.width * 0.12, 24));
-    const widthPt = Math.max(pageSize.width - xPt - rightGap, insertSize * 4);
-    onInsertPoint(pageIndex, xPt, baselinePt, widthPt);
-  };
-
   return (
     <div id={`pdf-page-${pageIndex}`} className="flex scroll-mt-6 flex-col items-center gap-1">
       <div
@@ -399,90 +362,6 @@ export default function PdfPageView({
               );
             })}
           </div>
-        )}
-
-        {/* 页面上新增的文字段落 */}
-        {insertEdits.map((edit) => {
-          if (pendingHere && pendingHere.blockId === edit.blockId) {
-            const firstRun = edit.runs[0]?.[0];
-            return (
-              <InsertEditor
-                key={edit.blockId}
-                x={pendingHere.x}
-                baseline={pendingHere.baseline}
-                size={pendingHere.size}
-                width={pendingHere.width}
-                pageHeight={pageSize.height}
-                scale={scale}
-                initialText={pendingHere.initialText ?? edit.text}
-                initialRuns={pendingHere.initialRuns ?? edit.runs}
-                initialPoint={pendingHere.point ?? null}
-                clickCount={pendingHere.clickCount ?? 0}
-                fontFamily={pendingHere.fontFamily ?? firstRun?.fontFamily ?? undefined}
-                color={pendingHere.color ?? edit.fg}
-                background={pendingHere.bg ?? undefined}
-                onCommit={onCommitInsert}
-                onCancel={onCancelInsert}
-              />
-            );
-          }
-          const topPx = (pageSize.height - (edit.baseline + edit.size * 0.93)) * scale;
-          const boxW = Math.max((edit.x2 - edit.x) * scale, 16);
-          const lastLine = edit.lines[edit.lines.length - 1];
-          const boxH = lastLine
-            ? (lastLine.drop + lastLine.size * 1.4) * scale
-            : edit.size * scale;
-          return (
-            <div key={edit.blockId}>
-              {renderEditPieces(edit, scale)}
-              <button
-                type="button"
-                onClick={(event) =>
-                  onSelectInsert(
-                    edit.blockId,
-                    { x: event.clientX, y: event.clientY },
-                    event.detail,
-                  )
-                }
-                title="点击修改这段新增文字"
-                aria-label={`新增文字：${edit.text.replace(/\n/g, ' ').slice(0, 40)}`}
-                className="absolute cursor-text rounded-[2px] hover:bg-primary/[0.06] focus-visible:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary"
-                style={{ left: edit.x * scale, top: topPx, width: boxW, height: boxH }}
-              />
-            </div>
-          );
-        })}
-
-        {/* 新落笔、尚未提交的新增文字 */}
-        {pendingHere && !pendingHere.blockId && (
-          <InsertEditor
-            key={`new-${pendingHere.pageIndex}-${pendingHere.x}-${pendingHere.baseline}`}
-            x={pendingHere.x}
-            baseline={pendingHere.baseline}
-            size={pendingHere.size}
-            width={pendingHere.width}
-            pageHeight={pageSize.height}
-            scale={scale}
-            initialText={pendingHere.initialText ?? ''}
-            initialRuns={pendingHere.initialRuns}
-            fontFamily={pendingHere.fontFamily ?? undefined}
-            color={pendingHere.color ?? undefined}
-            background={pendingHere.bg ?? undefined}
-            onCommit={onCommitInsert}
-            onCancel={onCancelInsert}
-          />
-        )}
-
-        {/* 添加文字模式：点页面任意位置落笔 */}
-        {overlayActive && (
-          <div
-            role="button"
-            tabIndex={0}
-            aria-label="点击页面上要加字的位置"
-            title="点一下要加字的位置"
-            onClick={handleInsertClick}
-            className="absolute inset-0 z-40 cursor-text bg-primary/[0.045] outline-none ring-2 ring-inset ring-primary/35 transition-colors hover:bg-primary/[0.075]"
-          />
         )}
       </div>
       <div className="select-none pb-2 pt-2.5 font-mono text-[10.5px] tracking-[0.2em] text-muted-foreground/65">

@@ -11,7 +11,7 @@ import type {
   Rgb255,
 } from './pdf-types';
 
-// EXPORTS: spanInkKey, lineInkOf, spanInkOf, spanFontCss, buildSourceRuns, primaryBlockStyle, buildEditMeta, pickInsertStyle
+// EXPORTS: spanInkKey, lineInkOf, spanInkOf, spanFontCss, buildSourceRuns, primaryBlockStyle, buildEditMeta
 
 const FALLBACK_INK: ILineInk = { bg: [255, 255, 255], fg: [24, 24, 28] };
 const FALLBACK_FONT = canvasFontFamily('sans');
@@ -113,7 +113,7 @@ export interface IPrimaryTextStyle {
   size: number;
 }
 
-/** 段落主样式（取第一个非空字体切片），用于编辑器默认样式与新增文字就近取样式 */
+/** 段落主样式（取第一个非空字体切片），用于编辑器默认样式 */
 export function primaryBlockStyle(
   block: ITextBlock,
   fonts: Record<string, ISourceFont>,
@@ -187,40 +187,4 @@ export function buildEditMeta(
     }
   });
   return { bg, fg, covers };
-}
-
-/** 新增文字时，就近沿用页面里最近一段的字体与字色，使添字也和原文档浑然一体 */
-export function pickInsertStyle(
-  blocksByPage: Record<number, ITextBlock[]>,
-  pageIndex: number,
-  x: number,
-  baseline: number,
-  fonts: Record<string, ISourceFont>,
-  inkByLine: Record<string, ILineInk>,
-): { fontFamily: string; color: Rgb255; bg: Rgb255 } {
-  const samePage = blocksByPage[pageIndex] ?? [];
-  const all = Object.values(blocksByPage).flat();
-  const pool = samePage.length > 0 ? samePage : all;
-  if (pool.length === 0) {
-    return { fontFamily: FALLBACK_FONT, color: [24, 24, 28], bg: [255, 255, 255] };
-  }
-  let best: ITextBlock | null = null;
-  let bestScore = Infinity;
-  for (const block of pool) {
-    const same = block.pageIndex === pageIndex ? 0 : 1000;
-    const dx = Math.max(0, block.x - x, x - block.x2);
-    const dy = Math.abs(block.baseline - baseline);
-    const score = same + dy * 2 + dx * 0.25;
-    if (score < bestScore) {
-      bestScore = score;
-      best = block;
-    }
-  }
-  if (!best) {
-    return { fontFamily: FALLBACK_FONT, color: [24, 24, 28], bg: [255, 255, 255] };
-  }
-  const style = primaryBlockStyle(best, fonts, inkByLine);
-  const bg: Rgb255 =
-    best.lines.length > 0 ? lineInkOf(best.lines[0], inkByLine).bg : [255, 255, 255];
-  return { fontFamily: style.fontFamily, color: style.color, bg };
 }

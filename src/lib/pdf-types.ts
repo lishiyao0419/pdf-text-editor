@@ -1,6 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 
-// EXPORTS: BaseFontKind, FontKey, Rgb255, ITextLine, IPageSize, ILineInk, ITextBlock, IRun, ILaidPiece, ILaidLine, IBlockEdit, IPendingInsert, IPdfSource
+// EXPORTS: BaseFontKind, FontKey, Rgb255, ITextLine, IPageSize, ILineInk, ITextBlock, IRun, ILaidPiece, ILaidLine, IBlockEdit, IPdfSource
 
 /** 原始行推断出的字族（只对拉丁字符生效，中文一律走内嵌字体） */
 export type BaseFontKind = 'sans' | 'serif' | 'mono';
@@ -145,8 +145,6 @@ export interface ILaidLine {
 /** 一处已应用的改动（自带重排后的分行与导出所需的全部几何信息） */
 export interface IBlockEdit {
   blockId: string;
-  /** replace = 改写原有段落；insert = 在页面上新增的一段文字（不遮盖原文） */
-  kind?: 'replace' | 'insert';
   pageIndex: number;
   /** 改后的段落纯文本，可能有 \n 表示手动换行 */
   text: string;
@@ -168,30 +166,6 @@ export interface IBlockEdit {
   fg: Rgb255;
   /** 原文每一行的精确遮盖框（旧数据没有时按段落几何回退计算） */
   covers?: IEditCover[];
-}
-
-/** 正在编辑的一段新增文字（尚未提交） */
-export interface IPendingInsert {
-  pageIndex: number;
-  /** 左边缘（pt，自页面左侧起） */
-  x: number;
-  /** 首行基线（pt，自页面底部起） */
-  baseline: number;
-  /** 字号（pt） */
-  size: number;
-  /** 折行宽度（pt） */
-  width: number;
-  /** 已有新增段落再次编辑时带上 */
-  blockId?: string;
-  initialText?: string;
-  initialRuns?: IRun[][];
-  /** 再次点开新增文字时的点击位置与次数：用来把光标落在点击处、双击选词、三击选整段 */
-  point?: { x: number; y: number } | null;
-  clickCount?: number;
-  /** 新增文字沿用源文件（就近段落）的字体、字色与底色 */
-  fontFamily?: string | null;
-  color?: Rgb255 | null;
-  bg?: Rgb255 | null;
 }
 
 export interface IPdfSource {

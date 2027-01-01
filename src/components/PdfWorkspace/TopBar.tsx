@@ -1,4 +1,4 @@
-import { Download, FileText, Loader2, MonitorDown, Plus, Redo2, RefreshCw, RotateCcw, Undo2 } from 'lucide-react';
+import { Download, FileText, Loader2, MonitorDown, Redo2, RefreshCw, RotateCcw, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DESKTOP_DOWNLOAD_FILE, DESKTOP_DOWNLOAD_URL } from '@/lib/download';
 import {
@@ -20,8 +20,6 @@ interface TopBarProps {
   exporting: boolean;
   canUndo: boolean;
   canRedo: boolean;
-  insertMode: boolean;
-  onToggleInsert: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onPickFile: () => void;
@@ -36,8 +34,6 @@ export default function TopBar({
   exporting,
   canUndo,
   canRedo,
-  insertMode,
-  onToggleInsert,
   onUndo,
   onRedo,
   onPickFile,
@@ -128,22 +124,6 @@ export default function TopBar({
             <span className="mx-0.5 hidden h-5 w-px bg-slate-200/90 sm:block" aria-hidden />
 
             <div className="flex items-center gap-1.5">
-              <Button
-                variant={insertMode ? 'default' : 'ghost'}
-                size="sm"
-                onClick={onToggleInsert}
-                title={insertMode ? '取消添加（Esc）' : '在页面上点一下要加字的位置，新增一段文字'}
-                aria-pressed={insertMode}
-                className={
-                  insertMode
-                    ? 'h-8 shrink-0 gap-1.5 rounded-[10px] px-2 text-[12.5px] shadow-sm sm:px-2.5'
-                    : 'h-8 shrink-0 gap-1.5 rounded-[10px] border-slate-200/75 bg-white/55 px-2 text-[12.5px] text-slate-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] hover:border-slate-300/80 hover:bg-white hover:text-foreground hover:shadow-xs sm:px-2.5'
-                }
-              >
-                <Plus className="size-3.5" />
-                <span className="hidden sm:inline">加文字</span>
-              </Button>
-
               <Button
                 variant="ghost"
                 size="sm"

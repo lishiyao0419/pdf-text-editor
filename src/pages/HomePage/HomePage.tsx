@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { FileUp, ListChecks, Loader2, MousePointerClick, Plus } from 'lucide-react';
+import { FileUp, ListChecks, Loader2, MousePointerClick } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import EmptyState from '@/components/PdfWorkspace/EmptyState';
 import EditList from '@/components/PdfWorkspace/EditList';
@@ -37,17 +37,12 @@ import {
   type IActiveFormat,
 } from '@/lib/rich-edit';
 import { layoutRichRuns, normalizeRuns, runsEqual, runsToPlain } from '@/lib/rich-layout';
-import {
-  buildEditMeta,
-  buildSourceRuns,
-  pickInsertStyle,
-} from '@/lib/source-style';
+import { buildEditMeta, buildSourceRuns } from '@/lib/source-style';
 import type {
   IBlockEdit,
   ILineInk,
   IPageSize,
   IPdfSource,
-  IPendingInsert,
   IRun,
   ISourceFont,
   ITextBlock,
@@ -67,20 +62,6 @@ interface IEditingTarget {
 
 const EMPTY_EDITS: IEditState = { current: {}, past: [], future: [] };
 const HISTORY_LIMIT = 100;
-const FALLBACK_INK: ILineInk = { bg: [255, 255, 255], fg: [24, 24, 28] };
-
-/** 新增文字的常用字号（pt） */
-const INSERT_SIZES: { label: string; pt: number }[] = [
-  { label: '五号', pt: 10.5 },
-  { label: '小四', pt: 12 },
-  { label: '四号', pt: 14 },
-  { label: '小三', pt: 15 },
-  { label: '三号', pt: 16 },
-  { label: '小二', pt: 18 },
-  { label: '二号', pt: 22 },
-];
-/** 新增文字的行距倍数 */
-const INSERT_LEADING = 1.55;
 
 /** 记一步历史：新快照压栈，重做栈清空 */
 function pushEdits(state: IEditState, next: Record<string, IBlockEdit>): IEditState {
@@ -105,9 +86,6 @@ export default function HomePage() {
   const [inkByLine, setInkByLine] = useState<Record<string, ILineInk>>({});
   const [editState, setEditState] = useState<IEditState>(EMPTY_EDITS);
   const [editing, setEditing] = useState<IEditingTarget | null>(null);
-  const [insertMode, setInsertMode] = useState(false);
-  const [insertSize, setInsertSize] = useState(12);
-  const [pendingInsert, setPendingInsert] = useState<IPendingInsert | null>(null);
   const [formatState, setFormatState] = useState<IActiveFormat>({
     bold: false,
     italic: false,
@@ -126,7 +104,6 @@ export default function HomePage() {
   const taskRef = useRef<ReturnType<typeof openPdfTask> | null>(null);
   const docTokenRef = useRef(0);
   const dragDepth = useRef(0);
-  const insertSeq = useRef(0);
 
   const edits = editState.current;
 
@@ -170,8 +147,6 @@ export default function HomePage() {
       setInkByLine({});
       setEditState(EMPTY_EDITS);
       setEditing(null);
-      setInsertMode(false);
-      setPendingInsert(null);
       setEditsOpen(false);
       toast.success(`已打开 ${file.name}，共 ${doc.numPages} 页`);
     } catch (err) {
@@ -236,7 +211,6 @@ export default function HomePage() {
 
   const handleSelectBlock = useCallback(
     (blockId: string, point: { x: number; y: number }, clickCount: number) => {
-      setPendingInsert(null);
       setEditing({ blockId, point, clickCount });
     },
     [],
@@ -325,115 +299,8 @@ export default function HomePage() {
     [inkByLine, fonts],
   );
 
-  const handleToggleInsert = useCallback(() => {
-    setEditing(null);
-    setInsertMode((prev) => !prev);
-  }, []);
-
-  const handleInsertPoint = useCallback(
-    (pageIndex: number, x: number, baseline: number, width: number) => {
-      setEditing(null);
-      setInsertMode(false);
-      const style = pickInsertStyle(blocksByPage, pageIndex, x, baseline, fonts, inkByLine);
-      setPendingInsert({
-        pageIndex,
-        x,
-        baseline,
-        size: insertSize,
-        width,
-        fontFamily: style.fontFamily,
-        color: style.color,
-        bg: style.bg,
-      });
-    },
-    [insertSize, blocksByPage, fonts, inkByLine],
-  );
-
-  const handleSelectInsert = useCallback(
-    (blockId: string, point: { x: number; y: number }, clickCount: number) => {
-      const edit = edits[blockId];
-      if (!edit) return;
-      setEditing(null);
-      setInsertMode(false);
-      setPendingInsert({
-        pageIndex: edit.pageIndex,
-        x: edit.x,
-        baseline: edit.baseline,
-        size: edit.size,
-        width: edit.x2 - edit.x,
-        blockId: edit.blockId,
-        initialText: edit.text,
-        initialRuns: edit.runs,
-        point,
-        clickCount,
-        fontFamily: edit.runs[0]?.[0]?.fontFamily ?? null,
-        color: edit.fg,
-        bg: edit.bg,
-      });
-    },
-    [edits],
-  );
-
-  const handleCancelInsert = useCallback(() => {
-    setPendingInsert(null);
-  }, []);
-
-  const handleCommitInsert = useCallback(
-    async (rawRuns: IRun[][], rawText: string) => {
-      void rawText;
-      const pending = pendingInsert;
-      if (!pending) return;
-      const token = docTokenRef.current;
-      const normalized = normalizeRuns(rawRuns, pending.size);
-      const text = runsToPlain(normalized);
-      setPendingInsert(null);
-
-      if (!text) {
-        // 没写字：已有的新增段落视为清空，新落笔的直接作废
-        if (pending.blockId) {
-          const removeId = pending.blockId;
-          setEditState((prev) => pushEdits(prev, dropEdit(prev.current, removeId)));
-        }
-        return;
-      }
-
-      let layout: Awaited<ReturnType<typeof layoutRichRuns>>;
-      try {
-        layout = await layoutRichRuns(normalized, 'sans', pending.size, pending.width, {
-          leadingRatio: INSERT_LEADING,
-        });
-      } catch {
-        toast.error('这段文字排版失败了，请再试一次');
-        return;
-      }
-      if (token !== docTokenRef.current) return;
-
-      const blockId = pending.blockId ?? `ins-${Date.now().toString(36)}-${(insertSeq.current += 1)}`;
-      const edit: IBlockEdit = {
-        kind: 'insert',
-        blockId,
-        pageIndex: pending.pageIndex,
-        text,
-        original: '',
-        x: pending.x,
-        x2: pending.x + pending.width,
-        baseline: pending.baseline,
-        size: pending.size,
-        lineCount: layout.lines.length,
-        leading: pending.size * INSERT_LEADING,
-        fontSize: pending.size,
-        runs: normalized,
-        lines: layout.lines,
-        bg: pending.bg ?? FALLBACK_INK.bg,
-        fg: pending.color ?? FALLBACK_INK.fg,
-      };
-      setEditState((prev) => pushEdits(prev, { ...prev.current, [blockId]: edit }));
-    },
-    [pendingInsert],
-  );
-
   // 进入 / 退出编辑态时，同步格式工具条的当前状态（粗体、斜体、下划线、字号、字色）
-  const editorActive = editing !== null || pendingInsert !== null;
+  const editorActive = editing !== null;
 
   const refreshFormat = useCallback(() => {
     const ae = activeEditor();
@@ -496,34 +363,20 @@ export default function HomePage() {
     [refreshFormat],
   );
 
-  // 添加文字模式下按 Esc 退出落笔状态
-  useEffect(() => {
-    if (!insertMode) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setInsertMode(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [insertMode]);
-
   const handleRevert = useCallback((blockId: string) => {
     setEditsOpen(false);
     setEditing(null);
-    setPendingInsert(null);
     setEditState((prev) => pushEdits(prev, dropEdit(prev.current, blockId)));
   }, []);
 
   const handleRevertAll = useCallback(() => {
     setEditing(null);
-    setPendingInsert(null);
-    setInsertMode(false);
     setEditState((prev) => (Object.keys(prev.current).length === 0 ? prev : pushEdits(prev, {})));
     toast.info('已还原全部改动，可用 Ctrl+Z 撤销');
   }, []);
 
   const handleUndo = useCallback(() => {
     setEditing(null);
-    setPendingInsert(null);
     setEditState((prev) => {
       if (prev.past.length === 0) return prev;
       const previous = prev.past[prev.past.length - 1];
@@ -537,7 +390,6 @@ export default function HomePage() {
 
   const handleRedo = useCallback(() => {
     setEditing(null);
-    setPendingInsert(null);
     setEditState((prev) => {
       if (prev.future.length === 0) return prev;
       const next = prev.future[0];
@@ -667,8 +519,6 @@ export default function HomePage() {
         exporting={exporting}
         canUndo={editState.past.length > 0}
         canRedo={editState.future.length > 0}
-        insertMode={insertMode}
-        onToggleInsert={handleToggleInsert}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onPickFile={pickFile}
@@ -687,39 +537,12 @@ export default function HomePage() {
                   onToggle={handleToggleFormat}
                   onColor={handleFormatColor}
                   onStepSize={handleStepSize}
-                  hint={
-                    pendingInsert
-                      ? 'Enter 换行 · 点空白处完成 · Esc 取消'
-                      : '拖选文字可加粗 / 斜体 / 下划线 · Enter 完成 · Esc 取消'
-                  }
+                  hint="拖选文字可加粗 / 斜体 / 下划线 · Enter 完成 · Esc 取消"
                 />
-              ) : insertMode ? (
-                <div className="glass-pill flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-2xl px-3.5 py-1.5 text-center text-xs text-slate-700">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-primary">
-                    <Plus className="size-3.5 shrink-0" />
-                    在页面上点一下要加字的位置，输入后点空白处完成 · Esc 取消
-                  </span>
-                  <span className="hidden h-3.5 w-px bg-slate-200 sm:block" aria-hidden />
-                  <label className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-                    字号
-                    <select
-                      value={insertSize}
-                      onChange={(event) => setInsertSize(Number(event.target.value))}
-                      className="h-6 rounded-lg border border-slate-200/85 bg-white/85 px-1.5 text-[11px] text-slate-700 outline-none transition-shadow focus-visible:border-primary/40 focus-visible:ring-2 focus-visible:ring-primary/25"
-                      aria-label="新增文字的字号"
-                    >
-                      {INSERT_SIZES.map((item) => (
-                        <option key={item.pt} value={item.pt}>
-                          {item.label}（{item.pt}pt）
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
               ) : (
                 <div className="glass-pill flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-center text-[11.5px] text-slate-600">
                   <MousePointerClick className="size-3.5 shrink-0 text-primary" />
-                  点进文字定位光标，拖选后可加粗 / 改字号字色 · Enter 完成 · 想另加一段点「加文字」
+                  点进文字定位光标，拖选后可加粗 / 改字号字色 · Enter 完成
                 </div>
               )}
             </div>
@@ -741,19 +564,12 @@ export default function HomePage() {
                     inkByLine={inkByLine}
                     edits={edits}
                     editing={editing}
-                    insertMode={insertMode}
-                    insertSize={insertSize}
-                    pendingInsert={pendingInsert}
                     onBlocks={handleBlocks}
                     onFonts={handleFonts}
                     onInk={handleInk}
                     onSelectBlock={handleSelectBlock}
                     onCancelEdit={handleCancelEdit}
                     onApplyEdit={handleApplyEdit}
-                    onInsertPoint={handleInsertPoint}
-                    onSelectInsert={handleSelectInsert}
-                    onCommitInsert={handleCommitInsert}
-                    onCancelInsert={handleCancelInsert}
                   />
                 ))}
                 <div className="h-4 shrink-0" />

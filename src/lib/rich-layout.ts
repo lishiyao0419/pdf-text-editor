@@ -195,7 +195,7 @@ function tokenizeParagraph(runs: INormalizedRun[], baseKind: BaseFontKind, paraI
 export interface ILayoutOptions {
   /** 行距倍数：行距 / 原字号 */
   leadingRatio: number;
-  /** 最多允许排几行；超了整体逐档缩小字号（新增文字不传，表示不限行数） */
+  /** 最多允许排几行；超了整体逐档缩小字号 */
   allowedLines?: number;
 }
 

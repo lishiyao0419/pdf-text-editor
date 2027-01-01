@@ -117,14 +117,13 @@ function drawPieceOnCanvas(
 
 /**
  * 在原 PDF 上叠加改动：改写过的段落先用采样到的底色盖住原文行，再把重排后的富文本
- * 以透明底高清图叠回去；新增文字直接叠入。文档其余内容（图片、矢量、其他文字）原样保留。
+ * 以透明底高清图叠回去。文档其余内容（图片、矢量、其他文字）原样保留。
  */
 export async function buildEditedPdf(
   sourceBytes: Uint8Array,
   edits: IBlockEdit[],
 ): Promise<Uint8Array> {
-  const pdfDoc = await PDFDocument.load(sourceBytes, { updateMetadata: false });
-  const pages = pdfDoc.getPages();
+  const pdfDoc = await PDFDocument.load(sourceBytes, { updateMetadata: false });  const pages = pdfDoc.getPages();
 
   // 等页面里正在渲染的字体（含 PDF 内嵌原字体与网页回退字体）就绪，再按同一套字体画到画布上
   await warmCanvasFonts(
@@ -157,9 +156,8 @@ export async function buildEditedPdf(
     const pageEdits = byPage.get(pageIndex);
     if (!page || !pageEdits) continue;
 
-    // 原段落的每一行各盖一个色块（带该行采样到的底色），避免碰到上下相邻段落的字形；新增文字无需遮盖
+    // 原段落的每一行各盖一个色块（带该行采样到的底色），避免碰到上下相邻段落的字形
     for (const edit of pageEdits) {
-      if (edit.kind === 'insert') continue;
       if (edit.covers && edit.covers.length > 0) {
         for (const cover of edit.covers) {
           page.drawRectangle({

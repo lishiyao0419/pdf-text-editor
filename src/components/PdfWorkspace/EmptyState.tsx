@@ -30,7 +30,7 @@ export default function EmptyState({ loading, dragging, onPick }: EmptyStateProp
           把 PDF 放到校稿台上
         </h1>
         <p className="mx-auto mt-3 max-w-[430px] text-[13.5px] leading-6 text-muted-foreground">
-          导入后像在 Word 里一样直接点进段落定位光标、拖选文字，改字、添字、加粗、改字号字色，其余版式原样保留。
+          导入后像在 Word 里一样直接点进段落定位光标、拖选文字，改字、删字、加粗、改字号字色，其余版式原样保留。
         </p>
 
         <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5">

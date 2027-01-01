@@ -16,7 +16,7 @@ export default function EditList({ edits, onRevert, onJump }: EditListProps) {
         </span>
         <p className="mt-3.5 text-[13px] font-medium text-slate-700">还没有改动</p>
         <p className="mt-1.5 max-w-[220px] text-[11.5px] leading-5 text-muted-foreground">
-          点进页面文字定位光标，拖选后可改字、删字、加粗、改字号字色；想凭空添一段，点顶栏「加文字」再点页面空白处。
+          点进页面文字定位光标，拖选后可改字、删字、加粗、改字号字色。
         </p>
       </div>
     );
@@ -39,20 +39,13 @@ export default function EditList({ edits, onRevert, onJump }: EditListProps) {
                 {String(index + 1).padStart(2, '0')}
               </span>
               <span>第 {edit.pageIndex + 1} 页</span>
-              {edit.kind === 'insert' && (
-                <span className="rounded-full bg-primary/10 px-1.5 py-px font-sans text-[10px] font-medium text-primary">
-                  新增
-                </span>
-              )}
             </span>
             <span className="line-clamp-2 text-[13px] leading-5 text-slate-800">
               {edit.text || <span className="italic text-muted-foreground">（已清空）</span>}
             </span>
-            {edit.kind !== 'insert' && (
-              <span className="line-clamp-2 text-[11.5px] leading-4 text-slate-400 line-through decoration-slate-300">
-                {edit.original}
-              </span>
-            )}
+            <span className="line-clamp-2 text-[11.5px] leading-4 text-slate-400 line-through decoration-slate-300">
+              {edit.original}
+            </span>
           </button>
           <button
             type="button"

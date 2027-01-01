@@ -80,9 +80,8 @@ export interface ICoverRectPx extends IBoxPx {
   color?: Rgb255;
 }
 
-/** 预览里盖住原文字用的色块：原段落每一行对应一块（新增文字没有要遮盖的原文） */
+/** 预览里盖住原文字用的色块：原段落每一行对应一块 */
 export function editCoverRects(edit: IBlockEdit, scale: number): ICoverRectPx[] {
-  if (edit.kind === 'insert') return [];
   if (edit.covers && edit.covers.length > 0) {
     return edit.covers.map((cover) => ({
       left: cover.x * scale,
