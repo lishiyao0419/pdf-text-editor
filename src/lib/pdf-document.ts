@@ -18,5 +18,7 @@ export function openPdfTask(bytes: Uint8Array) {
     standardFontDataUrl: assetUrl('pdfjs/standard_fonts/'),
     wasmUrl: assetUrl('pdfjs/wasm/'),
     iccUrl: assetUrl('pdfjs/iccs/'),
+    // 保留内嵌字体数据：用来读取原字体名，并让编辑后的文字继续使用源 PDF 字体
+    fontExtraProperties: true,
   });
 }

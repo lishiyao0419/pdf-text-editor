@@ -1,7 +1,7 @@
-import { measureCanvasText, pickFontKey, warmCanvasFonts } from './text-font';
+import { canvasFontFamily, measureCanvasText, pickFontKey, warmCanvasFonts } from './text-font';
 import type { BaseFontKind, FontKey, ILaidLine, ILaidPiece, IRun, Rgb255 } from './pdf-types';
 
-// EXPORTS: normalizeRuns, runsToPlain, runsHaveStyles, layoutRichRuns
+// EXPORTS: normalizeRuns, runsToPlain, runsHaveStyles, runsEqual, layoutRichRuns, normalizeFamilyCss
 
 const NO_LINE_START = new Set('，。、；：？！）】》」』”’…—·,.;:?!)]}%');
 const NO_LINE_END = new Set('（【《「『“‘([{');
@@ -15,6 +15,18 @@ export interface INormalizedRun {
   underline: boolean;
   color: Rgb255 | null;
   size: number;
+  fontFamily: string | null;
+}
+
+/** 统一比较 CSS font-family 栈：忽略引号、大小写与多余空白 */
+export function normalizeFamilyCss(family: string | null | undefined): string {
+  if (!family) return '';
+  return family
+    .toLowerCase()
+    .replace(/["']/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*,\s*/g, ',')
+    .trim();
 }
 
 function sameStyle(a: INormalizedRun, b: INormalizedRun): boolean {
@@ -23,10 +35,26 @@ function sameStyle(a: INormalizedRun, b: INormalizedRun): boolean {
     a.italic === b.italic &&
     a.underline === b.underline &&
     Math.abs(a.size - b.size) < 0.01 &&
+    normalizeFamilyCss(a.fontFamily) === normalizeFamilyCss(b.fontFamily) &&
     (a.color?.[0] ?? -1) === (b.color?.[0] ?? -1) &&
     (a.color?.[1] ?? -1) === (b.color?.[1] ?? -1) &&
     (a.color?.[2] ?? -1) === (b.color?.[2] ?? -1)
   );
+}
+
+/** 两份富文本内容是否完全一致（含文字、字体、字号、字色与所有格式） */
+export function runsEqual(a: IRun[][], b: IRun[][], baseSize: number): boolean {
+  const left = normalizeRuns(a, baseSize);
+  const right = normalizeRuns(b, baseSize);
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i].length !== right[i].length) return false;
+    for (let j = 0; j < left[i].length; j += 1) {
+      if (!sameStyle(left[i][j], right[i][j])) return false;
+      if (left[i][j].text !== right[i][j].text) return false;
+    }
+  }
+  return true;
 }
 
 /** 把编辑器读出来的 run 整理成规范形式：去零宽字符、压空白、合并同样式相邻 run、去掉空段 */
@@ -48,6 +76,7 @@ export function normalizeRuns(paragraphs: IRun[][], baseSize: number): INormaliz
         underline: Boolean(raw.underline),
         color: raw.color ? ([raw.color[0], raw.color[1], raw.color[2]] as Rgb255) : null,
         size,
+        fontFamily: raw.fontFamily?.trim() || null,
       };
       // 段首空白、以及和前一个 run 交界处的重复空格都压掉
       if (runs.length === 0) text = text.replace(/^ +/, '');
@@ -99,6 +128,7 @@ interface ITokenStyle {
   underline: boolean;
   color: Rgb255 | null;
   fontKey: FontKey;
+  fontFamily: string | null;
 }
 
 interface IToken {
@@ -134,6 +164,7 @@ function tokenizeParagraph(runs: INormalizedRun[], baseKind: BaseFontKind, paraI
           underline: run.underline,
           color: run.color,
           fontKey: pickFontKey(tokText, baseKind),
+          fontFamily: run.fontFamily,
         },
       });
     };
@@ -201,13 +232,18 @@ export async function layoutRichRuns(
         bold: tok.style.bold,
         italic: tok.style.italic,
         text: tok.text,
+        fontFamily: tok.style.fontFamily,
       })),
     ),
   );
 
-  const measureText = (text: string, style: Pick<ITokenStyle, 'fontKey' | 'bold' | 'italic'>, size: number): number => {
+  const measureText = (
+    text: string,
+    style: Pick<ITokenStyle, 'fontKey' | 'bold' | 'italic' | 'fontFamily'>,
+    size: number,
+  ): number => {
     if (!text) return 0;
-    return measureCanvasText(text, style.fontKey, style.bold, style.italic, size);
+    return measureCanvasText(text, style.fontKey, style.bold, style.italic, size, style.fontFamily);
   };
 
   /**
@@ -237,9 +273,11 @@ export async function layoutRichRuns(
 
     const appendPiece = (text: string, style: ITokenStyle, size: number, w: number) => {
       const last = cur[cur.length - 1];
+      const family = style.fontFamily ?? canvasFontFamily(style.fontKey);
       if (
         last &&
         last.fontKey === style.fontKey &&
+        normalizeFamilyCss(last.fontFamily) === normalizeFamilyCss(family) &&
         last.bold === style.bold &&
         last.italic === style.italic &&
         last.underline === style.underline &&
@@ -257,6 +295,7 @@ export async function layoutRichRuns(
           width: w,
           size,
           fontKey: style.fontKey,
+          fontFamily: family,
           bold: style.bold,
           italic: style.italic,
           underline: style.underline,

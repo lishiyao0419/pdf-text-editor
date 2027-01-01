@@ -11,6 +11,25 @@ export type FontKey = 'sans' | 'serif' | 'mono' | 'embed';
 /** 0-255 的 RGB 三元组 */
 export type Rgb255 = [number, number, number];
 
+/** 从 PDF 文本层提取出的一截同字体文字（保留原字体、字号与精确位置） */
+export interface ITextSpan {
+  text: string;
+  /** 左边缘 */
+  x: number;
+  /** 右边缘 */
+  x2: number;
+  /** 基线 y（自页面底部起） */
+  baseline: number;
+  /** 字号（pt） */
+  size: number;
+  /** pdf.js 的字体标识（对应已注册到 document.fonts 的内嵌字体） */
+  fontName: string;
+  /** 字体回退类别 */
+  baseKind: BaseFontKind;
+  /** pdf.js 给出的回退字体名：serif / sans-serif / monospace */
+  fallbackName?: string;
+}
+
 /** 从 PDF 文本层提取出的一行文字，坐标单位为 PDF pt（原点在左下角） */
 export interface ITextLine {
   id: string;
@@ -25,6 +44,28 @@ export interface ITextLine {
   /** 字号（pt） */
   size: number;
   baseKind: BaseFontKind;
+  /** 行内按原字体的切片（用来保留源文件的混排格式） */
+  spans: ITextSpan[];
+}
+
+/** 解析后的 PDF 原字体：可直接用于 CSS / Canvas / 导出 */
+export interface ISourceFont {
+  /** 完整 CSS font-family 栈：内嵌原字体优先，其次按原字体名匹配的系统字体，最后是通用回退 */
+  css: string;
+  fallbackKind: BaseFontKind;
+  bold: boolean;
+  italic: boolean;
+  /** 原字体名（去掉子集前缀，便于调试与系统字体匹配） */
+  name?: string | null;
+}
+
+/** 原段落每一行的遮盖框（PDF pt，自页面底部起），带该行采样到的底色 */
+export interface IEditCover {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: Rgb255;
 }
 
 export interface IPageSize {
@@ -68,6 +109,8 @@ export interface IRun {
   color?: Rgb255 | null;
   /** 字号（pt），不填表示沿用段落默认字号 */
   size?: number | null;
+  /** 源字体 CSS 栈；不填则按 fontKey / baseKind 使用内置字体 */
+  fontFamily?: string | null;
 }
 
 /** 排版后落在页面上的一截文字（带相对块左边缘的 x 偏移与量好的宽度） */
@@ -80,6 +123,8 @@ export interface ILaidPiece {
   /** 实际字号（pt） */
   size: number;
   fontKey: FontKey;
+  /** 实际使用的 CSS font-family 栈（保留源 PDF 字体） */
+  fontFamily: string;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -121,6 +166,8 @@ export interface IBlockEdit {
   lines: ILaidLine[];
   bg: Rgb255;
   fg: Rgb255;
+  /** 原文每一行的精确遮盖框（旧数据没有时按段落几何回退计算） */
+  covers?: IEditCover[];
 }
 
 /** 正在编辑的一段新增文字（尚未提交） */
@@ -138,6 +185,13 @@ export interface IPendingInsert {
   blockId?: string;
   initialText?: string;
   initialRuns?: IRun[][];
+  /** 再次点开新增文字时的点击位置与次数：用来把光标落在点击处、双击选词、三击选整段 */
+  point?: { x: number; y: number } | null;
+  clickCount?: number;
+  /** 新增文字沿用源文件（就近段落）的字体、字色与底色 */
+  fontFamily?: string | null;
+  color?: Rgb255 | null;
+  bg?: Rgb255 | null;
 }
 
 export interface IPdfSource {

@@ -30,20 +30,27 @@ export function sanitizeText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** 预览 / 画布排版 / 导出共用的 CSS 字体栈（和页面里显示的字体保持同一套，避免量宽与显示不一致） */
+/** 预览 / 画布排版 / 导出共用的 CSS 字体栈（优先用源 PDF 字体；这里是没有源字体时的回退） */
 export function canvasFontFamily(kind: FontKey): string {
   if (kind === 'serif') {
-    return "'Noto Serif SC', 'Songti SC', SimSun, 'Times New Roman', serif";
+    return "SimSun, 'Songti SC', 'Noto Serif SC', 'Times New Roman', serif";
   }
   if (kind === 'mono') {
     return "Consolas, 'Courier New', Courier, monospace";
   }
-  return "'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif";
+  return "'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', SimHei, Arial, sans-serif";
 }
 
-/** 生成 canvas.font 字符串；size 单位与画布坐标一致（逻辑 pt / px） */
-export function canvasFontSpec(kind: FontKey, bold: boolean, italic: boolean, size: number): string {
-  return `${italic ? 'italic ' : ''}${bold ? '700' : '400'} ${size}px ${canvasFontFamily(kind)}`;
+/** 生成 canvas.font 字符串；size 单位与画布坐标一致（逻辑 pt / px）；传入 fontFamily 时优先用源字体栈 */
+export function canvasFontSpec(
+  kind: FontKey,
+  bold: boolean,
+  italic: boolean,
+  size: number,
+  fontFamily?: string | null,
+): string {
+  const family = fontFamily?.trim() || canvasFontFamily(kind);
+  return `${italic ? 'italic ' : ''}${bold ? '700' : '400'} ${size}px ${family}`;
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null;
@@ -66,14 +73,16 @@ export function measureCanvasText(
   bold: boolean,
   italic: boolean,
   size: number,
+  fontFamily?: string | null,
 ): number {
   if (!text) return 0;
   const ctx = getMeasureCtx();
   if (!ctx) return text.length * size * 0.6;
-  const key = `${kind}|${bold ? 1 : 0}|${italic ? 1 : 0}|${size}|${text}`;
+  const familyKey = fontFamily?.trim() || '';
+  const key = `${kind}|${familyKey}|${bold ? 1 : 0}|${italic ? 1 : 0}|${size}|${text}`;
   const cached = widthCache.get(key);
   if (cached !== undefined) return cached;
-  ctx.font = canvasFontSpec(kind, bold, italic, size);
+  ctx.font = canvasFontSpec(kind, bold, italic, size, fontFamily);
   const width = ctx.measureText(text).width;
   if (widthCache.size > 6000) widthCache.clear();
   widthCache.set(key, width);
@@ -85,6 +94,7 @@ export interface IFontWarmItem {
   bold: boolean;
   italic: boolean;
   text: string;
+  fontFamily?: string | null;
 }
 
 /** 预加载当前文字用到的网页字体分片；超时也放行，用系统回退字体兜底 */
@@ -93,7 +103,7 @@ export async function warmCanvasFonts(items: IFontWarmItem[], timeoutMs = 2500):
   const bySpec = new Map<string, string>();
   for (const item of items) {
     if (!item.text) continue;
-    const spec = canvasFontSpec(item.kind, item.bold, item.italic, 16);
+    const spec = canvasFontSpec(item.kind, item.bold, item.italic, 16, item.fontFamily);
     bySpec.set(spec, (bySpec.get(spec) ?? '') + item.text);
   }
   if (bySpec.size === 0) return;

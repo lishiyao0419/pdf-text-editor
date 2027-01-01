@@ -34,6 +34,23 @@ function sameColor(a: Rgb255 | null, b: Rgb255): boolean {
   return !!a && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 }
 
+function sameFamily(a: string | null | undefined, b: string | null | undefined): boolean {
+  const norm = (v: string | null | undefined) =>
+    (v ?? '').toLowerCase().replace(/["']/g, '').replace(/\s+/g, ' ').replace(/\s*,\s*/g, ',').trim();
+  return norm(a) === norm(b);
+}
+
+export interface IEditableDefaults {
+  /** 默认字号（pt） */
+  size: number;
+  /** 默认字色 */
+  color: Rgb255;
+  /** 默认字体栈（保留源 PDF 字体） */
+  fontFamily?: string | null;
+  bold?: boolean;
+  italic?: boolean;
+}
+
 /**
  * 把富文本内容（或纯文本）写进 contentEditable：
  * 只给与默认样式不同的部分套 span，这样刚点进来时和页面原文看起来一模一样。
@@ -43,35 +60,44 @@ export function buildEditableContent(
   runs: IRun[][] | null | undefined,
   plainText: string,
   scale: number,
-  defaultSize: number,
-  defaultColor: Rgb255,
+  defaults: IEditableDefaults,
 ): void {
   el.textContent = '';
   if (!runs || runs.length === 0) {
     if (plainText) el.appendChild(document.createTextNode(plainText));
     return;
   }
+  const defaultBold = Boolean(defaults.bold);
+  const defaultItalic = Boolean(defaults.italic);
+  const defaultFamily = defaults.fontFamily?.trim() || '';
   runs.forEach((para, paraIndex) => {
     if (paraIndex > 0) el.appendChild(document.createTextNode('\n'));
     for (const run of para) {
       if (!run.text) continue;
-      const bold = Boolean(run.bold);
-      const italic = Boolean(run.italic);
+      const bold = run.bold ?? defaultBold;
+      const italic = run.italic ?? defaultItalic;
       const underline = Boolean(run.underline);
-      const size = run.size && run.size > 1 ? run.size : defaultSize;
-      const color = run.color ?? null;
+      const size = run.size && run.size > 1 ? run.size : defaults.size;
+      const color = run.color ?? defaults.color;
+      const family = run.fontFamily?.trim() || defaultFamily;
       const needsSpan =
-        bold || italic || underline || color !== null || Math.abs(size - defaultSize) > 0.05;
+        bold !== defaultBold ||
+        italic !== defaultItalic ||
+        underline ||
+        !sameColor(color, defaults.color) ||
+        Math.abs(size - defaults.size) > 0.02 ||
+        (!!family && !sameFamily(family, defaultFamily));
       if (!needsSpan) {
         el.appendChild(document.createTextNode(run.text));
         continue;
       }
       const span = document.createElement('span');
-      if (bold) span.style.fontWeight = '700';
-      if (italic) span.style.fontStyle = 'italic';
+      if (bold !== defaultBold) span.style.fontWeight = bold ? '700' : '400';
+      if (italic !== defaultItalic) span.style.fontStyle = italic ? 'italic' : 'normal';
       if (underline) span.style.textDecorationLine = 'underline';
-      if (color) span.style.color = rgbToCss(color, defaultColor);
-      if (Math.abs(size - defaultSize) > 0.05) span.style.fontSize = `${size * scale}px`;
+      if (!sameColor(color, defaults.color)) span.style.color = rgbToCss(color, defaults.color);
+      if (Math.abs(size - defaults.size) > 0.02) span.style.fontSize = `${size * scale}px`;
+      if (family && !sameFamily(family, defaultFamily)) span.style.fontFamily = family;
       span.textContent = run.text;
       el.appendChild(span);
     }
@@ -90,17 +116,16 @@ export interface IReadRunsResult {
 export function readRichRuns(
   el: HTMLElement,
   scale: number,
-  defaultSize: number,
-  defaultColor: Rgb255,
+  defaults: IEditableDefaults,
 ): IReadRunsResult {
   const paragraphs: IRun[][] = [[]];
 
   const styleOf = (node: Element): Omit<IRun, 'text'> => {
     const cs = window.getComputedStyle(node);
     const weight = cs.fontWeight === 'bold' ? 700 : parseInt(cs.fontWeight, 10) || 400;
-    const fontSizePx = parseFloat(cs.fontSize) || defaultSize * scale;
-    const sizePt = Math.round((fontSizePx / scale) * 2) / 2;
-    const parsedColor = parseCssColor(cs.color);
+    const fontSizePx = parseFloat(cs.fontSize) || defaults.size * scale;
+    const sizePt = Math.round((fontSizePx / scale) * 100) / 100;
+    const parsedColor = parseCssColor(cs.color) ?? defaults.color;
     // text-decoration 不继承：浏览器套了多层 span 时，下划线可能挂在祖先节点上，要一路往上找
     let underline = false;
     let cur: Element | null = node;
@@ -115,8 +140,10 @@ export function readRichRuns(
       bold: weight >= 600,
       italic: cs.fontStyle === 'italic' || cs.fontStyle.startsWith('oblique'),
       underline,
-      color: parsedColor && !sameColor(parsedColor, defaultColor) ? parsedColor : null,
-      size: Math.abs(sizePt - defaultSize) < 0.35 ? null : sizePt,
+      // 写出绝对样式，避免和默认样式比较时丢失源字体的细微差异
+      color: parsedColor,
+      size: sizePt,
+      fontFamily: cs.fontFamily?.trim() || defaults.fontFamily || null,
     };
   };
 

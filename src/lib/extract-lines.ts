@@ -1,4 +1,4 @@
-import type { BaseFontKind, ITextLine } from './pdf-types';
+import type { BaseFontKind, ITextLine, ITextSpan } from './pdf-types';
 
 // EXPORTS: ITextContentLike, extractPageLines
 
@@ -9,30 +9,67 @@ export interface ITextContentLike {
 }
 
 interface IAccumulator {
-  text: string;
   x: number;
   x2: number;
   baseline: number;
   size: number;
   baseKind: BaseFontKind;
+  spans: ITextSpan[];
 }
 
 function isWordChar(ch: string): boolean {
   return /[A-Za-z0-9]/.test(ch);
 }
 
-const CJK_TEXT_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/;
-
 function kindFromFamily(family: string | undefined): BaseFontKind {
   const f = (family || '').toLowerCase();
+  if (f.includes('mono')) return 'mono';
   if (f.includes('serif') && !f.includes('sans')) return 'serif';
-  if (f.includes('mono') && !f.includes('sans')) return 'mono';
   return 'sans';
+}
+
+/** 按字符偏移裁剪 span 列表的首尾空白，保持每截文字的字体不变 */
+function trimSpans(spans: ITextSpan[]): ITextSpan[] {
+  const out = spans
+    .filter((span) => span.text.length > 0)
+    .map((span) => ({ ...span }));
+  while (out.length > 0) {
+    const first = out[0];
+    const trimmed = first.text.replace(/^\s+/, '');
+    if (trimmed) {
+      first.text = trimmed;
+      break;
+    }
+    out.shift();
+  }
+  while (out.length > 0) {
+    const last = out[out.length - 1];
+    const trimmed = last.text.replace(/\s+$/, '');
+    if (trimmed) {
+      last.text = trimmed;
+      break;
+    }
+    out.pop();
+  }
+  return out;
+}
+
+function dominantKind(spans: ITextSpan[]): BaseFontKind {
+  let best: BaseFontKind = 'sans';
+  let bestLen = -1;
+  for (const span of spans) {
+    if (span.text.length > bestLen) {
+      bestLen = span.text.length;
+      best = span.baseKind;
+    }
+  }
+  return best;
 }
 
 /**
  * 把 pdf.js 的文本碎片按基线合并成「视觉上一行」：同一基线的相邻碎片并成一行，
  * 换行符（hasEOL）、基线跳变或大间距（分栏）都会被切成新行。旋转文字跳过。
+ * 同一行内保留每个文本碎片原本的字体标识与字号，供后续还原源文件的混排样式。
  */
 export function extractPageLines(pageIndex: number, content: ITextContentLike): ITextLine[] {
   const styles = content.styles ?? {};
@@ -42,18 +79,20 @@ export function extractPageLines(pageIndex: number, content: ITextContentLike): 
 
   const flush = () => {
     if (!cur) return;
-    const text = cur.text.trim();
-    if (text) {
+    const spans = trimSpans(cur.spans);
+    if (spans.length > 0) {
+      const left = Math.min(...spans.map((s) => s.x));
+      const right = Math.max(...spans.map((s) => s.x2));
       lines.push({
         id: `${pageIndex}:${seq}`,
         pageIndex,
-        text,
-        x: cur.x,
-        x2: cur.x2,
-        baseline: cur.baseline,
-        size: cur.size,
-        // pdf.js 对嵌入的中文字体常猜成 monospace，这里含中文就统一按 sans 处理
-        baseKind: CJK_TEXT_RE.test(text) ? 'sans' : cur.baseKind,
+        text: spans.map((s) => s.text).join(''),
+        x: left,
+        x2: right,
+        baseline: spans[0].baseline,
+        size: Math.max(...spans.map((s) => s.size)),
+        baseKind: dominantKind(spans),
+        spans,
       });
       seq += 1;
     }
@@ -65,7 +104,9 @@ export function extractPageLines(pageIndex: number, content: ITextContentLike): 
     if (!Array.isArray(tr) || tr.length < 6) continue;
     const str = typeof raw.str === 'string' ? raw.str : '';
     const hasEOL = raw.hasEOL === true;
-    if (!str) {
+    // pdf.js 会为大间隔额外吐出纯空白碎片（宽度等于整段空隙）：直接跳过，让真实文字之间的 gap 来判断分栏与补空格，
+    // 否则宽空白会先把 cur.x2 推过去，导致大间距被误判成同一段
+    if (!str || !str.trim()) {
       if (hasEOL) flush();
       continue;
     }
@@ -87,38 +128,66 @@ export function extractPageLines(pageIndex: number, content: ITextContentLike): 
     if (cur) {
       const sameBaseline = Math.abs(f - cur.baseline) <= Math.max(1.2, cur.size * 0.22);
       const gap = x - cur.x2;
-      const sameRun = sameBaseline && gap <= cur.size * 2.5 && gap >= -cur.size * 1.5;
+      // 同一行里字号一致但横向间隔超过约 1.6 个字宽，多半是分栏 / 独立文本块，不并成一段，避免改一处把另一处挪位
+      const sameRun = sameBaseline && gap <= cur.size * 1.6 && gap >= -cur.size * 1.5;
       if (!sameRun) flush();
     }
 
+    const fontName = typeof raw.fontName === 'string' ? raw.fontName : '';
+    const fallbackName = styles[fontName]?.fontFamily ?? 'sans-serif';
+    const baseKind = kindFromFamily(fallbackName);
+
     if (!cur) {
-      const fontName = typeof raw.fontName === 'string' ? raw.fontName : '';
       cur = {
-        text: '',
         x,
         x2,
         baseline: f,
         size,
-        baseKind: kindFromFamily(styles[fontName]?.fontFamily),
+        baseKind,
+        spans: [],
       };
     }
 
-    if (cur.text.length > 0) {
+    const lastSpan = cur.spans[cur.spans.length - 1];
+    if (lastSpan) {
       const gap = x - cur.x2;
-      const last = cur.text[cur.text.length - 1];
-      const first = str[0];
+      const lastText = lastSpan.text;
+      const lastChar = lastText[lastText.length - 1];
+      const firstChar = str[0];
       // 只在英文单词之间按间距补空格；中文之间不补
       if (
-        gap > cur.size * 0.22 &&
-        !/\s/.test(last) &&
-        !/\s/.test(first) &&
-        isWordChar(last) &&
-        isWordChar(first)
+        gap > cur.size * 0.16 &&
+        lastChar &&
+        !/\s/.test(lastChar) &&
+        !/\s/.test(firstChar) &&
+        isWordChar(lastChar) &&
+        isWordChar(firstChar)
       ) {
-        cur.text += ' ';
+        lastSpan.text += ' ';
       }
     }
-    cur.text += str;
+
+    const sameSpan =
+      lastSpan &&
+      lastSpan.fontName === fontName &&
+      Math.abs(lastSpan.size - size) <= 0.05;
+    if (sameSpan && lastSpan) {
+      lastSpan.text += str;
+      lastSpan.x = Math.min(lastSpan.x, x);
+      lastSpan.x2 = Math.max(lastSpan.x2, x2);
+    } else {
+      cur.spans.push({
+        text: str,
+        x,
+        x2,
+        baseline: f,
+        size,
+        fontName,
+        baseKind,
+        fallbackName,
+      });
+    }
+
     cur.x = Math.min(cur.x, x);
     cur.x2 = Math.max(cur.x2, x2);
     cur.size = Math.max(cur.size, size);

@@ -36,7 +36,12 @@ import {
   toggleInline,
   type IActiveFormat,
 } from '@/lib/rich-edit';
-import { layoutRichRuns, normalizeRuns, runsHaveStyles, runsToPlain } from '@/lib/rich-layout';
+import { layoutRichRuns, normalizeRuns, runsEqual, runsToPlain } from '@/lib/rich-layout';
+import {
+  buildEditMeta,
+  buildSourceRuns,
+  pickInsertStyle,
+} from '@/lib/source-style';
 import type {
   IBlockEdit,
   ILineInk,
@@ -44,6 +49,7 @@ import type {
   IPdfSource,
   IPendingInsert,
   IRun,
+  ISourceFont,
   ITextBlock,
 } from '@/lib/pdf-types';
 
@@ -95,6 +101,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [blocksByPage, setBlocksByPage] = useState<Record<number, ITextBlock[]>>({});
+  const [fonts, setFonts] = useState<Record<string, ISourceFont>>({});
   const [inkByLine, setInkByLine] = useState<Record<string, ILineInk>>({});
   const [editState, setEditState] = useState<IEditState>(EMPTY_EDITS);
   const [editing, setEditing] = useState<IEditingTarget | null>(null);
@@ -159,6 +166,7 @@ export default function HomePage() {
       docTokenRef.current += 1;
       setSource({ name: file.name, bytes, doc, pageSizes });
       setBlocksByPage({});
+      setFonts({});
       setInkByLine({});
       setEditState(EMPTY_EDITS);
       setEditing(null);
@@ -208,6 +216,19 @@ export default function HomePage() {
     setBlocksByPage((prev) => ({ ...prev, [pageIndex]: blocks }));
   }, []);
 
+  const handleFonts = useCallback((samples: Record<string, ISourceFont>) => {
+    setFonts((prev) => {
+      let changed = false;
+      for (const [key, value] of Object.entries(samples)) {
+        if (!prev[key] || prev[key].css !== value.css || prev[key].name !== value.name) {
+          changed = true;
+          break;
+        }
+      }
+      return changed ? { ...prev, ...samples } : prev;
+    });
+  }, []);
+
   const handleInk = useCallback((pageIndex: number, samples: Record<string, ILineInk>) => {
     void pageIndex;
     setInkByLine((prev) => ({ ...prev, ...samples }));
@@ -232,11 +253,12 @@ export default function HomePage() {
       const normalized = normalizeRuns(rawRuns, block.size);
       const text = runsToPlain(normalized);
       const original = normalizeParagraphText(block.text);
-      const ink = inkByLine[block.lines[0]?.id ?? ''] ?? FALLBACK_INK;
+      const sourceRuns = buildSourceRuns(block, fonts, inkByLine);
+      const meta = buildEditMeta(block, inkByLine);
       setEditing(null);
 
-      // 文字和格式都没变：不算改动
-      if (text === original && !runsHaveStyles(normalized, block.size)) {
+      // 文字和格式都和源文件完全一致：不算改动
+      if (text === original && runsEqual(normalized, sourceRuns, block.size)) {
         setEditState((prev) => pushEdits(prev, dropEdit(prev.current, block.id)));
         return;
       }
@@ -253,8 +275,9 @@ export default function HomePage() {
         size: block.size,
         lineCount: block.lineCount,
         leading: block.leading,
-        bg: ink.bg,
-        fg: ink.fg,
+        bg: meta.bg,
+        fg: meta.fg,
+        covers: meta.covers,
       };
 
       if (!text) {
@@ -299,7 +322,7 @@ export default function HomePage() {
       };
       setEditState((prev) => pushEdits(prev, { ...prev.current, [block.id]: edit }));
     },
-    [inkByLine],
+    [inkByLine, fonts],
   );
 
   const handleToggleInsert = useCallback(() => {
@@ -311,13 +334,23 @@ export default function HomePage() {
     (pageIndex: number, x: number, baseline: number, width: number) => {
       setEditing(null);
       setInsertMode(false);
-      setPendingInsert({ pageIndex, x, baseline, size: insertSize, width });
+      const style = pickInsertStyle(blocksByPage, pageIndex, x, baseline, fonts, inkByLine);
+      setPendingInsert({
+        pageIndex,
+        x,
+        baseline,
+        size: insertSize,
+        width,
+        fontFamily: style.fontFamily,
+        color: style.color,
+        bg: style.bg,
+      });
     },
-    [insertSize],
+    [insertSize, blocksByPage, fonts, inkByLine],
   );
 
   const handleSelectInsert = useCallback(
-    (blockId: string) => {
+    (blockId: string, point: { x: number; y: number }, clickCount: number) => {
       const edit = edits[blockId];
       if (!edit) return;
       setEditing(null);
@@ -331,6 +364,11 @@ export default function HomePage() {
         blockId: edit.blockId,
         initialText: edit.text,
         initialRuns: edit.runs,
+        point,
+        clickCount,
+        fontFamily: edit.runs[0]?.[0]?.fontFamily ?? null,
+        color: edit.fg,
+        bg: edit.bg,
       });
     },
     [edits],
@@ -361,7 +399,7 @@ export default function HomePage() {
 
       let layout: Awaited<ReturnType<typeof layoutRichRuns>>;
       try {
-        layout = await layoutRichRuns(normalized, 'serif', pending.size, pending.width, {
+        layout = await layoutRichRuns(normalized, 'sans', pending.size, pending.width, {
           leadingRatio: INSERT_LEADING,
         });
       } catch {
@@ -386,8 +424,8 @@ export default function HomePage() {
         fontSize: pending.size,
         runs: normalized,
         lines: layout.lines,
-        bg: FALLBACK_INK.bg,
-        fg: FALLBACK_INK.fg,
+        bg: pending.bg ?? FALLBACK_INK.bg,
+        fg: pending.color ?? FALLBACK_INK.fg,
       };
       setEditState((prev) => pushEdits(prev, { ...prev.current, [blockId]: edit }));
     },
@@ -698,6 +736,8 @@ export default function HomePage() {
                     availableWidth={pageAvailable}
                     dpr={dpr}
                     blocks={blocksByPage[index]}
+                    blocksByPage={blocksByPage}
+                    fonts={fonts}
                     inkByLine={inkByLine}
                     edits={edits}
                     editing={editing}
@@ -705,6 +745,7 @@ export default function HomePage() {
                     insertSize={insertSize}
                     pendingInsert={pendingInsert}
                     onBlocks={handleBlocks}
+                    onFonts={handleFonts}
                     onInk={handleInk}
                     onSelectBlock={handleSelectBlock}
                     onCancelEdit={handleCancelEdit}
