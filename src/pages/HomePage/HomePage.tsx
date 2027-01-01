@@ -1,0 +1,645 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { ListChecks, Loader2, MousePointerClick, Plus } from 'lucide-react';
+import { toast } from 'sonner';
+import EmptyState from '@/components/PdfWorkspace/EmptyState';
+import EditList from '@/components/PdfWorkspace/EditList';
+import PdfPageView from '@/components/PdfWorkspace/PdfPageView';
+import TopBar from '@/components/PdfWorkspace/TopBar';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
+import { openPdfTask } from '@/lib/pdf-document';
+import { buildEditedPdf } from '@/lib/pdf-export';
+import { getMeasureFont, pickFontKey } from '@/lib/pdf-fonts';
+import type {
+  IBlockEdit,
+  ILineInk,
+  IPageSize,
+  IPdfSource,
+  IPendingInsert,
+  ITextBlock,
+} from '@/lib/pdf-types';
+import {
+  layoutBlockToBox,
+  layoutParagraph,
+  normalizeParagraphText,
+  type IParaLayout,
+} from '@/lib/paragraph-layout';
+
+interface IEditState {
+  current: Record<string, IBlockEdit>;
+  past: Record<string, IBlockEdit>[];
+  future: Record<string, IBlockEdit>[];
+}
+
+interface IEditingTarget {
+  blockId: string;
+  point: { x: number; y: number } | null;
+}
+
+const EMPTY_EDITS: IEditState = { current: {}, past: [], future: [] };
+const HISTORY_LIMIT = 100;
+const FALLBACK_INK: ILineInk = { bg: [255, 255, 255], fg: [24, 24, 28] };
+
+/** 新增文字的常用字号（pt） */
+const INSERT_SIZES: { label: string; pt: number }[] = [
+  { label: '五号', pt: 10.5 },
+  { label: '小四', pt: 12 },
+  { label: '四号', pt: 14 },
+  { label: '小三', pt: 15 },
+  { label: '三号', pt: 16 },
+  { label: '小二', pt: 18 },
+  { label: '二号', pt: 22 },
+];
+/** 新增文字的行距倍数 */
+const INSERT_LEADING = 1.55;
+
+/** 记一步历史：新快照压栈，重做栈清空 */
+function pushEdits(state: IEditState, next: Record<string, IBlockEdit>): IEditState {
+  if (next === state.current) return state;
+  const past = [...state.past, state.current].slice(-HISTORY_LIMIT);
+  return { current: next, past, future: [] };
+}
+
+function dropEdit(map: Record<string, IBlockEdit>, key: string): Record<string, IBlockEdit> {
+  if (!map[key]) return map;
+  const next = { ...map };
+  delete next[key];
+  return next;
+}
+
+export default function HomePage() {
+  const [source, setSource] = useState<IPdfSource | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [blocksByPage, setBlocksByPage] = useState<Record<number, ITextBlock[]>>({});
+  const [inkByLine, setInkByLine] = useState<Record<string, ILineInk>>({});
+  const [editState, setEditState] = useState<IEditState>(EMPTY_EDITS);
+  const [editing, setEditing] = useState<IEditingTarget | null>(null);
+  const [insertMode, setInsertMode] = useState(false);
+  const [insertSize, setInsertSize] = useState(12);
+  const [pendingInsert, setPendingInsert] = useState<IPendingInsert | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [editsOpen, setEditsOpen] = useState(false);
+  const [stageWidth, setStageWidth] = useState(() => Math.max(window.innerWidth - 360, 320));
+  const [dpr] = useState(() => Math.min(window.devicePixelRatio || 1, 2));
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const taskRef = useRef<ReturnType<typeof openPdfTask> | null>(null);
+  const docTokenRef = useRef(0);
+  const dragDepth = useRef(0);
+  const insertSeq = useRef(0);
+
+  const edits = editState.current;
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width;
+      if (width) setStageWidth(width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const openFile = useCallback(async (file: File) => {
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (!isPdf) {
+      toast.error('请选择 PDF 文件');
+      return;
+    }
+    setLoading(true);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      // pdf.js 会把传进去的 buffer 转移给 worker，这里给它一份副本，原件留着导出用
+      const task = openPdfTask(bytes.slice());
+      const doc = await task.promise;
+      const pageSizes: IPageSize[] = [];
+      for (let i = 1; i <= doc.numPages; i += 1) {
+        const page = await doc.getPage(i);
+        const viewport = page.getViewport({ scale: 1 });
+        pageSizes.push({ width: viewport.width, height: viewport.height });
+        page.cleanup();
+      }
+      const prevTask = taskRef.current;
+      taskRef.current = task;
+      if (prevTask && prevTask !== task) void prevTask.destroy().catch(() => undefined);
+
+      docTokenRef.current += 1;
+      setSource({ name: file.name, bytes, doc, pageSizes });
+      setBlocksByPage({});
+      setInkByLine({});
+      setEditState(EMPTY_EDITS);
+      setEditing(null);
+      setInsertMode(false);
+      setPendingInsert(null);
+      setEditsOpen(false);
+      toast.success(`已打开 ${file.name}，共 ${doc.numPages} 页`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      toast.error(
+        /password/i.test(message)
+          ? '这份 PDF 设置了打开密码，暂时改不了'
+          : '这份文件打不开，可能已损坏或不是有效的 PDF',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const pickFile = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleFileInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) void openFile(file);
+  };
+
+  const handleBlocks = useCallback((pageIndex: number, blocks: ITextBlock[]) => {
+    setBlocksByPage((prev) => ({ ...prev, [pageIndex]: blocks }));
+  }, []);
+
+  const handleInk = useCallback((pageIndex: number, samples: Record<string, ILineInk>) => {
+    void pageIndex;
+    setInkByLine((prev) => ({ ...prev, ...samples }));
+  }, []);
+
+  const handleSelectBlock = useCallback((blockId: string, point: { x: number; y: number }) => {
+    setEditing({ blockId, point });
+  }, []);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditing(null);
+  }, []);
+
+  const handleApplyEdit = useCallback(
+    async (block: ITextBlock, rawText: string) => {
+      const token = docTokenRef.current;
+      const text = normalizeParagraphText(rawText);
+      const original = normalizeParagraphText(block.text);
+      const ink = inkByLine[block.lines[0]?.id ?? ''] ?? FALLBACK_INK;
+      setEditing(null);
+
+      if (text === original) {
+        setEditState((prev) => pushEdits(prev, dropEdit(prev.current, block.id)));
+        return;
+      }
+
+      const boxWidth = Math.max(block.x2 - block.x, block.size);
+      const base = {
+        blockId: block.id,
+        pageIndex: block.pageIndex,
+        text,
+        original: block.text,
+        x: block.x,
+        x2: block.x2,
+        baseline: block.baseline,
+        size: block.size,
+        lineCount: block.lineCount,
+        leading: block.leading,
+        bg: ink.bg,
+        fg: ink.fg,
+      };
+
+      if (!text) {
+        const cleared: IBlockEdit = {
+          ...base,
+          fontSize: block.size,
+          fontKey: block.baseKind,
+          lineTexts: [],
+          lineOffsets: [],
+        };
+        setEditState((prev) => pushEdits(prev, { ...prev.current, [block.id]: cleared }));
+        return;
+      }
+
+      let layout: IParaLayout;
+      try {
+        layout = await layoutBlockToBox(text, block.baseKind, block.size, block.lineCount, boxWidth);
+      } catch {
+        toast.error('字体没加载出来，这段文字暂时写不进去');
+        return;
+      }
+      if (token !== docTokenRef.current) return;
+
+      const lineOffsets = layout.lines.map((_, index) =>
+        block.align === 'center' ? Math.max((boxWidth - layout.widths[index]) / 2, 0) : 0,
+      );
+      const edit: IBlockEdit = {
+        ...base,
+        fontSize: layout.fontSize,
+        fontKey: layout.fontKey,
+        lineTexts: layout.lines,
+        lineOffsets,
+      };
+      setEditState((prev) => pushEdits(prev, { ...prev.current, [block.id]: edit }));
+    },
+    [inkByLine],
+  );
+
+  const handleToggleInsert = useCallback(() => {
+    setEditing(null);
+    setInsertMode((prev) => !prev);
+  }, []);
+
+  const handleInsertPoint = useCallback(
+    (pageIndex: number, x: number, baseline: number, width: number) => {
+      setEditing(null);
+      setInsertMode(false);
+      setPendingInsert({ pageIndex, x, baseline, size: insertSize, width });
+    },
+    [insertSize],
+  );
+
+  const handleSelectInsert = useCallback(
+    (blockId: string) => {
+      const edit = edits[blockId];
+      if (!edit) return;
+      setEditing(null);
+      setInsertMode(false);
+      setPendingInsert({
+        pageIndex: edit.pageIndex,
+        x: edit.x,
+        baseline: edit.baseline,
+        size: edit.size,
+        width: edit.x2 - edit.x,
+        blockId: edit.blockId,
+        initialText: edit.text,
+      });
+    },
+    [edits],
+  );
+
+  const handleCancelInsert = useCallback(() => {
+    setPendingInsert(null);
+  }, []);
+
+  const handleCommitInsert = useCallback(
+    async (rawText: string) => {
+      const pending = pendingInsert;
+      if (!pending) return;
+      const token = docTokenRef.current;
+      const text = normalizeParagraphText(rawText);
+      setPendingInsert(null);
+
+      if (!text) {
+        // 没写字：已有的新增段落视为清空，新落笔的直接作废
+        if (pending.blockId) {
+          const removeId = pending.blockId;
+          setEditState((prev) => pushEdits(prev, dropEdit(prev.current, removeId)));
+        }
+        return;
+      }
+
+      const fontKey = pickFontKey(text, 'serif');
+      let lines: string[];
+      try {
+        const font = await getMeasureFont(fontKey);
+        lines = layoutParagraph(font, text, pending.size, pending.width).lines;
+      } catch {
+        toast.error('字体没加载出来，这段文字暂时写不进去');
+        return;
+      }
+      if (token !== docTokenRef.current) return;
+
+      const blockId = pending.blockId ?? `ins-${Date.now().toString(36)}-${(insertSeq.current += 1)}`;
+      const edit: IBlockEdit = {
+        kind: 'insert',
+        blockId,
+        pageIndex: pending.pageIndex,
+        text,
+        original: '',
+        x: pending.x,
+        x2: pending.x + pending.width,
+        baseline: pending.baseline,
+        size: pending.size,
+        lineCount: lines.length,
+        leading: pending.size * INSERT_LEADING,
+        fontSize: pending.size,
+        fontKey,
+        lineTexts: lines,
+        lineOffsets: lines.map(() => 0),
+        bg: FALLBACK_INK.bg,
+        fg: FALLBACK_INK.fg,
+      };
+      setEditState((prev) => pushEdits(prev, { ...prev.current, [blockId]: edit }));
+    },
+    [pendingInsert],
+  );
+
+  // 添加文字模式下按 Esc 退出落笔状态
+  useEffect(() => {
+    if (!insertMode) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setInsertMode(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [insertMode]);
+
+  const handleRevert = useCallback((blockId: string) => {
+    setEditsOpen(false);
+    setEditing(null);
+    setPendingInsert(null);
+    setEditState((prev) => pushEdits(prev, dropEdit(prev.current, blockId)));
+  }, []);
+
+  const handleRevertAll = useCallback(() => {
+    setEditing(null);
+    setPendingInsert(null);
+    setInsertMode(false);
+    setEditState((prev) => (Object.keys(prev.current).length === 0 ? prev : pushEdits(prev, {})));
+    toast.info('已还原全部改动，可用 Ctrl+Z 撤销');
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setEditing(null);
+    setPendingInsert(null);
+    setEditState((prev) => {
+      if (prev.past.length === 0) return prev;
+      const previous = prev.past[prev.past.length - 1];
+      return {
+        current: previous,
+        past: prev.past.slice(0, -1),
+        future: [prev.current, ...prev.future].slice(0, HISTORY_LIMIT),
+      };
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setEditing(null);
+    setPendingInsert(null);
+    setEditState((prev) => {
+      if (prev.future.length === 0) return prev;
+      const next = prev.future[0];
+      return {
+        current: next,
+        past: [...prev.past, prev.current].slice(-HISTORY_LIMIT),
+        future: prev.future.slice(1),
+      };
+    });
+  }, []);
+
+  // Ctrl+Z 撤销 / Ctrl+Y 或 Ctrl+Shift+Z 重做；正在编辑段落时让浏览器自己处理输入框里的撤销
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (target.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          return;
+        }
+      }
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  const jumpToPage = useCallback((pageIndex: number) => {
+    setEditsOpen(false);
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById(`pdf-page-${pageIndex}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }, []);
+
+  const handleExport = useCallback(async () => {
+    if (!source) return;
+    const list = Object.values(edits);
+    if (list.length === 0) return;
+    setExporting(true);
+    try {
+      const out = await buildEditedPdf(source.bytes, list);
+      const blob = new Blob([out as unknown as BlobPart], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const outName = `${source.name.replace(/\.pdf$/i, '')}-已修改.pdf`;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = outName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast.success(`已导出 ${outName}`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '未知错误';
+      toast.error(`导出失败：${message}`);
+    } finally {
+      setExporting(false);
+    }
+  }, [source, edits]);
+
+  const hasFiles = (event: DragEvent<HTMLDivElement>) =>
+    Array.from(event.dataTransfer.types).includes('Files');
+
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) void openFile(file);
+  };
+
+  const editList = Object.values(edits).sort(
+    (a, b) => a.pageIndex - b.pageIndex || b.baseline - a.baseline,
+  );
+  const pageAvailable = Math.max(stageWidth - (stageWidth < 640 ? 24 : 72), 220);
+
+  return (
+    <div
+      className="relative flex h-dvh flex-col overflow-hidden bg-background"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={handleFileInput}
+      />
+
+      <TopBar
+        fileName={source?.name ?? null}
+        pageCount={source?.pageSizes.length ?? 0}
+        editCount={editList.length}
+        exporting={exporting}
+        canUndo={editState.past.length > 0}
+        canRedo={editState.future.length > 0}
+        insertMode={insertMode}
+        onToggleInsert={handleToggleInsert}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onPickFile={pickFile}
+        onRevertAll={handleRevertAll}
+        onExport={() => void handleExport()}
+      />
+
+      <div className="flex min-h-0 flex-1">
+        <main ref={scrollRef} className="relative min-w-0 flex-1 overflow-y-auto">
+          {source ? (
+            <div className="proof-mat flex min-h-full flex-col items-center gap-6 px-3 py-6 sm:px-8 sm:py-8">
+              {insertMode ? (
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 rounded-full border border-primary/50 bg-card px-3.5 py-1 text-center text-xs text-primary shadow-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Plus className="size-3.5 shrink-0" />
+                    在页面上点一下要加字的位置，输入后点空白处完成 · Esc 取消
+                  </span>
+                  <label className="inline-flex items-center gap-1 text-muted-foreground">
+                    字号
+                    <select
+                      value={insertSize}
+                      onChange={(event) => setInsertSize(Number(event.target.value))}
+                      className="h-6 rounded-[3px] border bg-background px-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+                      aria-label="新增文字的字号"
+                    >
+                      {INSERT_SIZES.map((item) => (
+                        <option key={item.pt} value={item.pt}>
+                          {item.label}（{item.pt}pt）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 rounded-full border bg-card/90 px-3.5 py-1 text-center text-xs text-muted-foreground shadow-xs">
+                  <MousePointerClick className="size-3.5 shrink-0 text-primary" />
+                  点任意一段文字，光标落在哪儿改哪儿 · Shift+Enter 换行 · Enter 完成 · 想另加一段字点「加文字」
+                </div>
+              )}
+              {source.pageSizes.map((size, index) => (
+                <PdfPageView
+                  key={`${source.name}-${index}`}
+                  doc={source.doc}
+                  pageIndex={index}
+                  pageSize={size}
+                  availableWidth={pageAvailable}
+                  dpr={dpr}
+                  blocks={blocksByPage[index]}
+                  inkByLine={inkByLine}
+                  edits={edits}
+                  editing={editing}
+                  insertMode={insertMode}
+                  insertSize={insertSize}
+                  pendingInsert={pendingInsert}
+                  onBlocks={handleBlocks}
+                  onInk={handleInk}
+                  onSelectBlock={handleSelectBlock}
+                  onCancelEdit={handleCancelEdit}
+                  onApplyEdit={handleApplyEdit}
+                  onInsertPoint={handleInsertPoint}
+                  onSelectInsert={handleSelectInsert}
+                  onCommitInsert={handleCommitInsert}
+                  onCancelInsert={handleCancelInsert}
+                />
+              ))}
+              <div className="h-4 shrink-0" />
+            </div>
+          ) : (
+            <EmptyState loading={loading} dragging={dragging} onPick={pickFile} />
+          )}
+
+          {loading && source && (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/70">
+              <div className="flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm shadow-md">
+                <Loader2 className="size-4 animate-spin text-primary" />
+                正在打开 PDF…
+              </div>
+            </div>
+          )}
+        </main>
+
+        {source && (
+          <aside className="hidden w-[300px] shrink-0 flex-col border-l bg-card md:flex">
+            <div className="flex items-center justify-between border-b px-4 py-3">
+              <h2 className="font-serif text-sm font-bold tracking-wide text-foreground">
+                改动清单
+              </h2>
+              <span className="font-mono text-xs text-muted-foreground">{editList.length} 处</span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <EditList edits={editList} onRevert={handleRevert} onJump={jumpToPage} />
+            </div>
+            <div className="border-t px-4 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+              改动保留在当前页面里，Ctrl+Z 可撤销，导出前请不要关闭或刷新标签页。
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-primary/10">
+          <div className="rounded-md border border-primary bg-card px-4 py-2 text-sm text-primary shadow-md">
+            松开鼠标打开这份 PDF
+          </div>
+        </div>
+      )}
+
+      {source && (
+        <Sheet open={editsOpen} onOpenChange={setEditsOpen}>
+          <SheetTrigger asChild>
+            <button
+              type="button"
+              className="fixed bottom-5 right-4 z-40 inline-flex h-10 items-center gap-1.5 rounded-full border border-primary-border bg-primary px-4 text-sm font-medium text-primary-foreground shadow-lg md:hidden"
+            >
+              <ListChecks className="size-4" />
+              改动 {editList.length}
+            </button>
+          </SheetTrigger>
+          <SheetContent side="right" className="flex w-[86vw] max-w-sm flex-col gap-0 p-0">
+            <SheetHeader className="border-b px-4 py-4">
+              <SheetTitle className="font-serif text-base">改动清单</SheetTitle>
+              <SheetDescription className="text-xs">
+                共 {editList.length} 处，点一条可跳到对应页。
+              </SheetDescription>
+            </SheetHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <EditList edits={editList} onRevert={handleRevert} onJump={jumpToPage} />
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
+    </div>
+  );
+}
